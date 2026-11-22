@@ -1385,6 +1385,7 @@ void transition_to_emulation(GS2AppState *state, const SystemConfig_t *system_co
     computer->cpu->cpun = createCPU(platform->cpu_type, (NClock *)nclock);
 
     computer->cpu->core = computer->cpu->cpun.get(); // set the core. Probably need a better set cpu for cpu_state.
+    computer->cpu->trace = SystemSettings::instance().cpu_trace();
     //computer->cpu->core->set_clock(nclock);
 
     // Initialize the slot manager.
@@ -1440,7 +1441,7 @@ void transition_to_emulation(GS2AppState *state, const SystemConfig_t *system_co
         for (const auto& conn : state->loaded_config->connections()) {
             const connection_key_t key = normalize_connection_key(conn.slot, conn.port);
             const connection_device_type_t dtype = connection_device_type_from_string(conn.device);
-            if (!computer->connections->attach(key, dtype, conn.path)) {
+            if (!computer->connections->attach(key, dtype, conn.path, conn.host, conn.tcp_port)) {
                 printf("Warning: connection slot %d device=%s not applied (port not registered?)\n",
                        key.slot, conn.device.c_str());
             }
@@ -2659,7 +2660,8 @@ SDL_AppResult SDL_AppIterate(void *appstate) {
 #if defined(__EMSCRIPTEN__)
     poll_web_collection_put(state);
     if (state->web_exit_after_save && !web_collection_busy()) {
-        if (state->computer != nullptr && state->computer->cpu != nullptr
+        if (SystemSettings::instance().save_trace_on_exit()
+            && state->computer != nullptr && state->computer->cpu != nullptr
             && state->computer->cpu->trace_buffer != nullptr) {
             std::string tracepath;
             Paths::calc_docs(tracepath, "gssquared-trace.bin");
@@ -2891,9 +2893,12 @@ SDL_AppResult SDL_AppIterate(void *appstate) {
                     return SDL_APP_CONTINUE;
                 }
 #endif
-                std::string tracepath;
-                Paths::calc_docs(tracepath, "gssquared-trace.bin");
-                computer->cpu->trace_buffer->save_to_file(tracepath);
+                if (SystemSettings::instance().save_trace_on_exit()
+                    && computer->cpu != nullptr && computer->cpu->trace_buffer != nullptr) {
+                    std::string tracepath;
+                    Paths::calc_docs(tracepath, "gssquared-trace.bin");
+                    computer->cpu->trace_buffer->save_to_file(tracepath);
+                }
                 return SDL_APP_SUCCESS;
             }
             transition_to_shutdown(state);

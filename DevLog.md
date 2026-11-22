@@ -258,6 +258,10 @@ runweb.bat
 * **2026-11-19（Mockingboard C SSI-263 Speech & Synth5）**：
   * **衝突修復**：`mb2.cpp`。上游引進 Mockingboard C 語音晶片（SSI-263）與 Synth5 擬真合成器，改採視訊週期 `clock->get_vid_cycles()` 精準控制 frame 步進。移除過時的寫死緩衝區清空邏輯，完整整合最新的語音混音管線與動態音訊保護。
 
+* **2026-11-22（Upstream 1.1.0 Release: NetPrinter, Mockingboard Synth Timbres & Trace Ring Buffer）**：
+  * **衝突修復**：`src/gs2.cpp`。保留 fork 在 WASM 下關閉模擬時的分離 canvas DOM 事件處理（`prepare_web_canvas_for_restart()`），並完整合入 upstream 新增的 `SystemSettings::save_trace_on_exit()` 檢查與 CPU trace 存檔邏輯。
+  * **新功能與更新**：升級至 GSSquared v1.1.0。新增 NetPrinter 網路印表機序列埠設備與全新 Connections UI、Mockingboard Synth 多種音色（timbres）選擇、CPU Trace 2的冪次方環形緩衝區與 `trsave` / `LOADMEM` 除錯命令。
+
 ---
 
 ## 5. 後續維護與開發守則 (Rules for Agents & Contributors)
