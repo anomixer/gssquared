@@ -387,16 +387,17 @@ OSD::OSD(computer_t *computer, SDL_Renderer *rendererp, SDL_Window *windowp, Slo
                         return np->is_socket_open() ? std::make_pair(std::string("Up"), true)
                                                     : std::make_pair(std::string("Idle"), false);
                     }
-                } else if (device == connection_device_type_t::MODEM) {
+                }
 #if !defined(__EMSCRIPTEN__)
+                if (device == connection_device_type_t::MODEM) {
                     if (auto *md = dynamic_cast<ModemDevice *>(this->computer->connections->device(key))) {
                         if (md->is_online()) return {"Online", true};
                         if (md->is_ringing()) return {"Ringing", true};
                         if (md->is_listening()) return {"Listen :6502", false};
                         return {"Outbound", false};
                     }
-#endif
                 }
+#endif
             }
             return {"", false};
         });

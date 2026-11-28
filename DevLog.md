@@ -247,6 +247,11 @@ runweb.bat
 
 ### 4.19 近期上游同步與衝突維護 (Upstream Sync & Conflict Resolution)
 
+* **2026-11-28（Ensoniq Stereo Hold & Web Build Network Exclusion）**：
+  * **衝突修復**：`src/ui/OSD.cpp`。上游正式將序列埠 Modem 設備狀態檢查使用 `#if !defined(__EMSCRIPTEN__)` 隔離，解決 WASM 無 `SDL_net` 支援時的編譯符號缺失問題。與 fork 既有的 Web 抽屜隱藏邏輯完美整合。
+  * **Ensoniq 5503 立體聲聲像保持 (PR #257)**：修正立體聲軟體（如 MIDI Synth、NinjaTrackerPlus 等）在休止符或單音過渡期間，短暫僅有一聲道發聲時混音頻繁在置中與立體聲之間劇烈跳動的問題。新增 `STEREO_HOLD_SECONDS (5)` 秒保持機制，一旦檢測到雙聲道播放，在 5 秒內維持立體聲分離度，顯著改善 Apple IIgs 音訊體驗。
+  * **文件與研究筆記**：合入 65816 MMU 記憶體管理單元指令規格與架構筆記 (`Docs/65816MMUInstructions.md`, `Docs/MMUReport.md`, `Docs/TwoLevelPageTables.md`, `Docs/WDM.md`)。
+
 * **2026-10-18（Upstream 1.1 NTSC Shader & UI 增強）**：
   * **衝突修復**：`SystemButton.cpp` 與 `videosystem.cpp`。保留 upstream 右鍵編輯提示與動態視窗標題，同時維持 fork 的黑色毛玻璃底框與 WASM 容器自適應視窗初始化（`SDL_CreateWindow(..., 0, 0)`）。
   * **重複宣告修正**：修復 `videosystem.hpp` 中因 merge 造成的 `update_target_from_output()` 重複宣告編譯錯誤。
