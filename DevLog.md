@@ -267,6 +267,17 @@ runweb.bat
   * **衝突修復**：`src/gs2.cpp`。保留 fork 在 WASM 下關閉模擬時的分離 canvas DOM 事件處理（`prepare_web_canvas_for_restart()`），並完整合入 upstream 新增的 `SystemSettings::save_trace_on_exit()` 檢查與 CPU trace 存檔邏輯。
   * **新功能與更新**：升級至 GSSquared v1.1.0。新增 NetPrinter 網路印表機序列埠設備與全新 Connections UI、Mockingboard Synth 多種音色（timbres）選擇、CPU Trace 2的冪次方環形緩衝區與 `trsave` / `LOADMEM` 除錯命令。
 
+### 4.20 3.5" 軟碟機動態換片與 `resetDiskSwitched` 控制碼修復
+
+* **現象**：在執行期間透過 `F4` / `PackDiskBrowser` 抽換 Slot 5 3.5" 軟碟（例如 4 片裝 *Cryllan Mission 2088*）時，ProDOS / IIgs ROM 無法正確偵測媒體變更並重新掃描新磁片。
+* **根本原因**（對照 Apple IIgs ROM 03 `FF:49CF–FF:4A5C` 反組譯與 `src/devices/floppy/Floppy35_woz.cpp`）：
+  1. `trigger_control()` 中處理 `CONT35 $03`（`resetDiskSwitched`，`CA2|CA1|CA0|SEL = 0b1001`）的分支誤寫為十六進位 `case 0x1001:`（4097），永遠無法匹配 4-bit 的 `select_index()`。
+  2. `Floppy35_woz::mount()` 無條件將 `disk_switched = false;`，導致執行期間抽換或重新掛載磁片時把換片旗標清掉，ROM `STAT35 $0C`（`0b0110`）始終回報未換片而略過 `$2E` / 重新讀取磁碟資訊。
+* **修正方案**（[`src/devices/floppy/Floppy35_woz.cpp`](file:///c:/dev/gssquared/src/devices/floppy/Floppy35_woz.cpp)）：
+  1. 將 `case 0x1001:` 修正為 `case 0b1001:`。
+  2. `mount()` 改為 `disk_switched = (clock && clock->get_vid_cycles() > 0);`，保留冷開機初始掛載（`t == 0`）為 `false`，並在執行期間插入/抽換磁片時觸發換片旗標，由韌體送出 `CONT35 $03`（`0b1001`）後正常清除。
+* **驗證**：已以 `buildweb.bat`（Emscripten SIMD、`v1.1.2111`）編譯通過，並於瀏覽器實測 *Cryllan Mission 2088* 4 片 WOZ2 S5 換片與 OSD 運作正常。
+
 ---
 
 ## 5. 後續維護與開發守則 (Rules for Agents & Contributors)

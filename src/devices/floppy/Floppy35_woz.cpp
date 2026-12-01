@@ -49,7 +49,9 @@ bool Floppy35_woz::mount(uint64_t key, media_descriptor *media_in) {
     }
 
     disk_in_place = true;
-    disk_switched = false;
+    // Flag media change on runtime insert/swap (vid_cycles > 0) so ROM/ProDOS/GS/OS
+    // detects the swapped disk; keep false at cold boot (t == 0).
+    disk_switched = (clock && clock->get_vid_cycles() > 0);
 
     // Start at track 0 side 0; angular position irrelevant at mount time.
     // TODO: should not reset track or side here.
@@ -218,7 +220,7 @@ void Floppy35_woz::trigger_control() {
         case 0b1000:  // set step direction outward (toward lower tracks)
             step_dir = 1;
             break;
-        case 0x1001:  // reset disk-switched flag (firmware clears the
+        case 0b1001:  // reset disk-switched flag (firmware clears the
                       // "user ejected while mounted" latch here)
             disk_switched = false;
             break;
