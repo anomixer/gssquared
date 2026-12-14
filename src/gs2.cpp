@@ -228,50 +228,6 @@ void frame_appevent(computer_t *computer, cpu_state *cpu) {
     }
 }
 
-/*
- * Update window
- */
-void frame_video_update(computer_t *computer, bool force_full_frame = false) {
-    video_system_t *vs = computer->video_system;
-    display_state_t *ds = (display_state_t *)computer->cached_display_state;
-
-    // Step-into does not run a full frame of scanner ticks during CPU execution.
-    // Advance one video frame here so VBL / QTR / scanline IRQs still fire even if a
-    // higher-weight processor (Second Sight, Videx) skips Apple II rendering.
-    // Ludicrous (N×14M) keeps the scanner hooked and ticks it during execute.
-    if (force_full_frame && ds && ds->video_scanner) {
-        const int n = (int)computer->clock->get_vid_cycles_per_frame();
-        for (int i = 0; i < n; i++) {
-            ds->video_scanner->video_cycle();
-        }
-    }
-
-    vs->update_display(force_full_frame);
-
-    // If the CRT post-process shader is active, composite the offscreen scene
-    // onto the swapchain (through the shader) before the OSD is drawn on top.
-    vs->present_scene();
-
-    // The OSD and its modals/HUD are authored in window-point coordinates (the
-    // OSD lays out against SDL_GetWindowSize, which returns points). On a high-DPI
-    // backbuffer the renderer output is in real pixels, so render the UI through a
-    // points-sized logical presentation to keep its layout correct, then restore
-    // the emulator's "draw in real output pixels" convention (DISABLED).
-    //
-    // The logical size MUST match the point coordinate space the OSD uses; scaling
-    // it by the display scale here would desync the layout and make the UI render
-    // oversized (the STRETCH already maps points onto the full pixel backbuffer).
-    int points_w = 0, points_h = 0;
-    SDL_GetWindowSize(vs->window, &points_w, &points_h);
-    SDL_SetRenderLogicalPresentation(vs->renderer, points_w, points_h,
-        SDL_LOGICAL_PRESENTATION_STRETCH);
-    osd->render();
-    SDL_SetRenderLogicalPresentation(vs->renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
-
-    computer->debug_window->render();
-    vs->present();
-}
-
 #if defined(__EMSCRIPTEN__)
 // Keep SDL_AppIterate on requestAnimationFrame.
 //
@@ -324,14 +280,14 @@ static bool window_has_input_focus(SDL_Window *window) {
     return (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0;
 }
 
-// The user is still in this app if the emulation window or an open debugger
+// The user is still in this app if any video output window or an open debugger
 // window has input focus. Same rule as display-sleep inhibition.
 static bool emulator_or_debugger_focused(computer_t *computer) {
     if (computer == nullptr) {
         return false;
     }
     video_system_t *vs = computer->video_system;
-    if (vs != nullptr && window_has_input_focus(vs->window)) {
+    if (vs != nullptr && vs->any_video_output_focused()) {
         return true;
     }
     if (computer->debug_window != nullptr && computer->debug_window->window_open
@@ -515,13 +471,17 @@ bool run_one_frame(computer_t *computer) {
         MEASURE(computer->device_times, computer->device_frame_dispatcher->dispatch());
 
         /* Emit Video Frame */
+        if (ds && ds->video_scanner) {
+            ds->video_scanner->scan_debug_frame();
+        }
         // set flag to force full frame draw instead of cycle based draw.
-        MEASURE(computer->display_times, frame_video_update(computer, true));
+        MEASURE(computer->display_times, computer->video_system->frame(true));
+        computer->debug_window->render();
 
         // if we're in stepwise mode, we should increment these only if we got to end of frame.
         if (clock->get_c14m() >= clock->get_frame_end_c14M()) {
             if (clock->get_video_scanner() != nullptr) {
-                computer->video_system->update_display(false); // set flag to false to draw with cycle based, and, gobble up frame data.
+                computer->video_system->update_display(false); // compose-only drain (no OSD/present) to gobble up frame data.
             }
 
             // update frame counters.
@@ -530,11 +490,12 @@ bool run_one_frame(computer_t *computer) {
             computer->set_frame_start_cycle();
         }
 
-        // sleep for 1/60th second ish, without updating frame counts etc.
+        // Pace debugger repaints without advancing the emulated clock.
         // On the web, RAF paces the loop; blocking here would hang the tab.
 #ifndef __EMSCRIPTEN__
-        uint64_t wakeup_time = computer->last_cycle_time + 16667000;
-        SDL_DelayPrecise(wakeup_time - SDL_GetTicksNS());
+        const uint64_t wakeup_time = computer->last_cycle_time + clock->get_us_per_frame_even();
+        const uint64_t now = SDL_GetTicksNS();
+        if (wakeup_time > now) SDL_DelayPrecise(wakeup_time - now);
 #endif
         
     } else if (computer->execution_mode == EXEC_NORMAL) {
@@ -629,7 +590,8 @@ bool run_one_frame(computer_t *computer) {
 
             /* Emit Video Frame */
             if (computer->execution_mode != EXEC_STEP_INTO) {
-                MEASURE(computer->display_times, frame_video_update(computer));
+                MEASURE(computer->display_times, computer->video_system->frame());
+                computer->debug_window->render();
             }
             computer->frame_status_update();
             computer->last_start_frame_c14m = clock->get_frame_start_c14M();
@@ -696,7 +658,8 @@ bool run_one_frame(computer_t *computer) {
 
         /* Emit Video Frame */
         if (computer->execution_mode != EXEC_STEP_INTO) {
-            MEASURE(computer->display_times, frame_video_update(computer));
+            MEASURE(computer->display_times, computer->video_system->frame());
+            computer->debug_window->render();
         }
         
         // calculate what sleep-until time should be.
@@ -1454,6 +1417,11 @@ void transition_to_emulation(GS2AppState *state, const SystemConfig_t *system_co
     computer->connections->apply_defaults();
 
     osd = new OSD(computer, vs->renderer, vs->window, computer->slot_manager, 1120, 768, state->aa);
+    vs->register_host_overlay([]() {
+        if (osd) {
+            osd->render();
+        }
+    });
 
     // TODO: this should be handled differently. have osd save/restore?
     int error = SDL_SetRenderTarget(vs->renderer, nullptr);
@@ -1462,8 +1430,6 @@ void transition_to_emulation(GS2AppState *state, const SystemConfig_t *system_co
         return(1);
     } */
     computer->video_system->set_window_title(system_config->name);
-    
-    computer->video_system->update_display(); // check for events 60 times per second.
 
     if (platform->mmu_type == MMU_MMU_IIGS) {
         //mmu_iigs->set_cpu(computer->cpu); // not needed any more, clock handles it.
@@ -1526,6 +1492,7 @@ void transition_to_emulation(GS2AppState *state, const SystemConfig_t *system_co
     // path alone would otherwise require an off/on cycle to take effect.
     getMenuInterface()->syncSsTextCanvasAspect();
 #endif
+    vs->frame();
     state->phase = PHASE_EMULATION;
 }
 
@@ -1931,6 +1898,9 @@ void transition_to_shutdown(GS2AppState *state) {
     computer->cpu->trace_buffer->save_to_file(tracepath);
 
     // deallocate stuff.
+    if (computer && computer->video_system) {
+        computer->video_system->clear_host_overlays();
+    }
     delete osd;
     osd = nullptr;
 
@@ -2638,7 +2608,7 @@ static void update_display_sleep(GS2AppState *state) {
 
 #ifndef __EMSCRIPTEN__
 // Freeze the guest while the main window is minimized when the user opted in.
-// A focused debugger window still counts as being in the app.
+// A focused secondary video output or debugger window still counts as being in the app.
 static bool should_pause_for_minimize(computer_t *computer) {
     if (computer == nullptr || !SystemSettings::instance().pause_when_minimized()) {
         return false;
@@ -2648,6 +2618,9 @@ static bool should_pause_for_minimize(computer_t *computer) {
         return false;
     }
     if ((SDL_GetWindowFlags(vs->window) & SDL_WINDOW_MINIMIZED) == 0) {
+        return false;
+    }
+    if (vs->any_video_output_focused()) {
         return false;
     }
     if (computer->debug_window != nullptr && computer->debug_window->window_open
@@ -2935,6 +2908,9 @@ void SDL_AppQuit(void *appstate, SDL_AppResult result) {
 #ifndef __EMSCRIPTEN__
     clear_pack_fetch(state);
 #endif
+    if (state->computer && state->computer->video_system) {
+        state->computer->video_system->clear_host_overlays();
+    }
     if (osd) {
         delete osd;
         osd = nullptr;

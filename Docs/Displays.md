@@ -22,10 +22,9 @@ In the Control Panel, there are buttons to change the display engine — NTSC, R
 
 Display engine can be selected by menu, from the Control Panel, from the hover Display picker (Composite / RGB / mono), or by pressing **F2** to cycle through the engines.
 
-NTSC and GS Composite have additional controls for Hue (Color) and Saturation, just like real composite monitors.
+NTSC and GS Composite have additional controls for Hue (Color) and Saturation, just like real composite monitors. Horizontal and vertical size and position are also adjustable, on every display engine.
 
-Hue is adjusted with the keypad Plus and Minus Keys, while holding SHIFT.
-Saturation is adjusted with the keypad Plus and Minus Keys, while holding OPTION / WINDOWS.
+Open **Display → Adjust Picture…** (also on the hover **Display** flyout). Sliders sit on plates over the bezel: Hue and Saturation (Composite / GS Composite only), H/V position and size, **Reset**, and **Close**. Close, Escape, or choosing Adjust Picture again dismisses the overlay. Settings are remembered in app settings.
 
 Reducing Saturation to 0.5 results in colors that are a little more subdued, similar to some other emulators and certain CRT monitors.
 Reducing Saturation to 0 results in a grayscale (not monochrome) display.
@@ -91,6 +90,8 @@ Use full-screen mode to make your classic Apple II games the full size of your m
 ## PAL timing
 
 II / II+ / IIe configs can use European **PAL** video timing (50 Hz) instead of NTSC. Shipped examples include a PAL //e `.gs2` in `Documents/GSSquared/`. In a hand-written config, set `clock = "pal"` (not valid on IIgs). See [Writing Config Files Manually](ConfigFiles.md).
+
+On the **IIgs**, software selects 50 Hz by setting bit 4 of `$C02B` (LANGSEL), and 60 Hz by clearing it. The 14.31818 MHz clock stays the same. The 50 Hz setting adds 50 lines of vertical blanking (3,250 video cycles) without resizing the picture. The actual rates are about 50.32 and 59.92 Hz.
 
 ## Video fidelity notes
 

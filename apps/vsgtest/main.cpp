@@ -3,7 +3,7 @@
  *
  * Feeds identical scan streams through the frozen byte-per-dot reference
  * (RefComposite.hpp) and the packed-bitstream VideoScanGenerator_Comp, and
- * requires bit-identical 910x263 output from both NTSC560 and Monochrome560.
+ * requires bit-identical full-frame output from both NTSC560 and Monochrome560.
  *
  *   vsgtest          run all checks (exit 1 on any failure)
  *   vsgtest --bench  also time generate+render and render alone, old vs new
@@ -36,20 +36,23 @@
 #include "devices/displaypp/VideoScanGenerator_Comp.hpp"
 #include "devices/displaypp/render/Monochrome560.hpp"
 #include "devices/displaypp/render/NTSC560.hpp"
+#include "mmus/iigs_aux_linear.hpp"
 #include "mmus/mmu_iie.hpp"
 #include "display/NtscGpu.hpp"
 #include "display/GsCompositeGpu.hpp"
 #include "devices/displaypp/VideoScanGenerator_RGB.hpp"
+#include "NClock.hpp"
 #include "gs2.hpp"
 
 #include "RefComposite.hpp"
 
 gs2_app_t gs2_app_values;
+uint64_t debug_level = 0;
 
 namespace {
 
-constexpr uint32_t W = 910;
-constexpr uint32_t H = 263;
+constexpr uint32_t W = FrameVSG::max_width();
+constexpr uint32_t H = FrameVSG::max_height();
 constexpr uint32_t CYCLES_PER_FRAME = 17030;
 const RGBA_t SENTINEL = RGBA_t::make(0xDE, 0xAD, 0xBE, 0xEF);
 
@@ -120,7 +123,7 @@ struct Gpu {
     NtscGpu ntsc;
     GsCompositeGpu gs;
     bool gs_ok = false;
-    SDL_Texture *src = nullptr;    // synthetic 910x263 RGB frames for gs
+    SDL_Texture *src = nullptr;    // synthetic RGB frames for GS Composite
     SDL_Texture *target = nullptr;
     uint64_t ntsc_pixels = 0;   // NTSC pixels compared
     uint64_t ntsc_off1 = 0;     // NTSC pixels off by exactly 1 in some channel
@@ -169,13 +172,13 @@ struct Gpu {
         SDL_Quit();
     }
 
-    // Decodes bits on the GPU and reads the full 910x263 frame back into out.
+    // Decodes bits on the GPU and reads the full frame back into out.
     bool decode_readback(const FrameBits &bits, bool shift, bool mono, std::vector<RGBA_t> &out) {
         ntsc.decode(bits, target, shift ? 7 : 0, mono);
         return readback(out);
     }
 
-    // GS Composite of a 910x263 RGB texture.
+    // GS Composite of a full RGB texture.
     bool gs_readback(SDL_Texture *rgb, const VideoScanGenerator_RGB::LineInfo *lines, bool mono,
                      std::vector<RGBA_t> &out) {
         gs.decode(rgb, lines, target, mono);
@@ -188,7 +191,7 @@ struct Gpu {
         return gs_readback(src, lines, mono, out);
     }
 
-    // Plain 1:1 copy of a 910x263 texture.
+    // Plain 1:1 copy of the frame texture.
     bool copy_readback(SDL_Texture *tex, std::vector<RGBA_t> &out) {
         SDL_Texture *saved = SDL_GetRenderTarget(renderer);
         SDL_SetRenderTarget(renderer, target);
@@ -345,6 +348,111 @@ void run_scenario(Context &ctx, const Scenario &sc, uint32_t seed,
     printf("%s\n", failures == before ? "ok" : "");
 }
 
+void check_iigs_timing(Context &ctx) {
+    const int before = failures;
+    VideoScannerIIgs scanner(ctx.mmu);
+    scanner.initialize();
+    NClockIIgs clock(CLOCK_SET_US, CLOCK_1_024MHZ);
+    clock.set_video_scanner(&scanner);
+    struct Events { int vbl = 0, qtr = 0, scb = 0; } events;
+    scanner.set_irq_handler({[](void *p, VideoScannerEvent event) {
+        auto &e = *static_cast<Events *>(p);
+        if (event == VS_EVENT_VBL) ++e.vbl;
+        if (event == VS_EVENT_QTR) ++e.qtr;
+        if (event == VS_EVENT_SCB_INTERRUPT) ++e.scb;
+    }, &events});
+    auto check = [&](bool ok, const char *what) {
+        if (!ok) {
+            printf("FAIL IIgs %s at cycle %u\n", what, scanner.get_scan_cycle());
+            ++failures;
+        }
+    };
+    auto select = [&](bool pal) {
+        scanner.set_pal(pal);
+        clock.sync_video_timing();
+    };
+    auto frame = [&](int lines, int switch_cycle, bool pal) {
+        const uint64_t start = clock.get_c14m();
+        events = {};
+        bool counters_ok = true;
+        for (int i = 0; i < lines * 65; ++i) {
+            if (i == switch_cycle) select(pal);
+            if (i == 256 * 65 - 1) scanner.set_graf();
+            if (i == lines * 65 - 1) scanner.set_text();
+            const auto now = scanner.get_counters();
+            const auto next = scanner.get_counters(true);
+            const int y = i / 65, x = i % 65;
+            const int v = y < 256 ? 0x100 + y : 0x100 + y - lines;
+            counters_ok &= scanner.get_scan_cycle() == i && scanner.is_vbl() == (y >= 192)
+                && now.v == v && now.h == (x ? 0x3f + x : 0);
+            clock.incr_cycles();
+            counters_ok &= next.v == scanner.get_vcounter() && next.h == scanner.get_hcounter();
+            if (i == 256 * 65) check(scanner.is_graf(), "delayed switch across preset");
+            if (i == 0) check(scanner.is_text(), "delayed switch across frame wrap");
+        }
+        check(counters_ok && scanner.get_scan_cycle() == 0, "counter sequence");
+        check(clock.get_c14m() == start + lines * 912 && clock.get_frame_end_c14M() == clock.get_c14m(),
+              "frame deadline");
+        check(clock.get_c14m_per_second() == 14318180 && clock.get_vid_cycles_per_frame() == lines * 65
+              && clock.get_us_per_frame_even() == (lines == 312 ? 19872916 : 16688154), "frame pacing");
+        check(events.vbl == 1 && events.qtr == 1 && events.scb == 0, "interrupts");
+        int hsync = 0, vsync = 0, picture = 0;
+        auto *buffer = scanner.get_frame_scan();
+        while (buffer->get_count()) {
+            const auto s = buffer->pull();
+            hsync += s.mode == VM_HSYNC;
+            vsync += s.mode == VM_VSYNC;
+            picture += s.mode <= VM_DHIRES;
+        }
+        check(hsync == 262 && vsync == 1 && picture == 192 * 40, "render geometry");
+        clock.next_frame();
+    };
+    frame(262, -1, false);
+    frame(312, 255 * 65 + 64, true);  // last cycle before the preset
+    frame(312, 281 * 65, false);      // in PAL-only blanking; finish the long frame
+    frame(262, 256 * 65, true);       // already reloaded $FA
+    frame(312, -1, true);
+    frame(262, 192 * 65, false);
+    clock.set_clock_mode(CLOCK_FREE_RUN);
+    clock.set_cpu_per_14m(4);
+    select(true);
+    clock.set_clock_mode(CLOCK_FREE_RUN);
+    check(clock.get_cpu_per_14m() == 4 && clock.get_cycles_per_frame() == 283920, "free run timing");
+    clock.set_clock_mode(CLOCK_2_8MHZ);
+    check(clock.get_cycles_per_frame() == 56784 && clock.get_c14m_per_frame() == 284544, "fast timing");
+
+    auto *ram = ctx.mmu->get_memory_base();
+    for (int y = 0; y < 200; ++y) ram[0x10000 + iigs_aux_linear_to_phys(0x9d00 + y)] = 0x40;
+    scanner.set_shr();
+    events = {};
+    while (clock.get_c14m() < clock.get_frame_end_c14M()) clock.incr_cycles();
+    int pixels = 0, palettes = 0, syncs = 0;
+    auto *buffer = scanner.get_frame_scan();
+    while (buffer->get_count()) {
+        const auto s = buffer->pull();
+        pixels += s.mode == VM_SHR;
+        palettes += s.mode == VM_SHR_PALETTE;
+        syncs += s.mode == VM_HSYNC;
+    }
+    check(pixels == 200 * 40 && palettes == 200 * 8 && syncs == 262 && events.scb == 200, "PAL SHR");
+    clock.next_frame();
+    clock.set_clock_mode(CLOCK_1_024MHZ);
+    while (scanner.get_scan_cycle() < 256 * 65 - 1) clock.incr_cycles();
+    scanner.set_pal(false, true);  // PH0 alignment places the write after the preset
+    clock.sync_video_timing();
+    clock.incr_cycles();
+    check(scanner.get_vcounter() == 0xC8, "alignment at preset");
+    buffer->clear();
+    events = {};
+    scanner.scan_debug_frame();
+    check(scanner.get_scan_cycle() == 256 * 65 && !events.vbl && !events.qtr && !events.scb,
+          "debug repaint during deferred switch");
+    while (clock.get_c14m() < clock.get_frame_end_c14M()) clock.incr_cycles();
+    clock.next_frame();
+    check(clock.get_vid_cycles_per_frame() == 17030, "deferred switch after repaint");
+    printf("%-44s %s\n", "IIgs: PAL/NTSC timing and live switches", failures == before ? "ok" : "FAIL");
+}
+
 // Synthetic stream: one VSYNC-terminated frame built by the caller.
 struct StreamBuilder {
     std::vector<Scan_t> s;
@@ -353,6 +461,40 @@ struct StreamBuilder {
     void data(uint8_t mode, uint8_t aux, uint8_t main, uint8_t flags = 0) { s.push_back({ mode, aux, main, flags, 0 }); }
     void load(ScanBuffer *b) const { for (const Scan_t &x : s) b->push(x); }
 };
+
+void check_shr_scanline(Context &ctx) {
+    printf("%-44s ", "RGB: SHR scanline including blanking");
+    static_assert(W >= 65 * 16);
+    SDL_Surface *surface = SDL_CreateSurface(1, 1, PIXEL_FORMAT);
+    SDL_Renderer *renderer = SDL_CreateSoftwareRenderer(surface);
+    if (!renderer) {
+        printf("FAIL software renderer: %s\n", SDL_GetError());
+        failures++;
+    } else {
+        FrameVSG frame(W, H, renderer, PIXEL_FORMAT);
+        VideoScanGenerator_RGB rgb(ctx.rom_iie, true, &frame);
+        StreamBuilder sb;
+        sb.data(VM_SHR, 0, 0); // switch the dot clock before HSYNC
+        sb.hsync();
+        for (int c = 0; c < 65; ++c) {
+            sb.data(c < 59 ? VM_BORDER_COLOR : VM_BLANK, 0, 0x0F);
+        }
+        auto buf = std::make_unique<ScanBuffer>();
+        sb.load(buf.get());
+        frame.open();
+        std::fill_n(frame.line(1), W, SENTINEL);
+        std::fill_n(frame.line(2), W, SENTINEL);
+        rgb.generate_frame(buf.get());
+        const bool ok = frame.line(1)[59 * 16 - 1] == RGBA_t::make(255, 255, 255, 255)
+                     && frame.line(1)[65 * 16 - 1] == RGBA_t::make(0, 0, 0, 255)
+                     && frame.line(2)[0] == SENTINEL;
+        frame.close();
+        if (!ok) failures++;
+        printf("%s\n", ok ? "ok" : "FAIL right border, blanking, or next row");
+    }
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroySurface(surface);
+}
 
 void check_bounds(Context &ctx) {
     printf("%-44s ", "bounds: >40 scans per line, >192 lines");
@@ -841,7 +983,7 @@ void bench(Context &ctx) {
         ctx.mono->set_shift_enabled(true);
         struct Fwd : Render {
             Render *to; RGBA_t *out;
-            void render_lines(const FrameBits &b, RGBA_t *, uint32_t p) override { to->render_lines(b, out, 910); (void)p; }
+            void render_lines(const FrameBits &b, RGBA_t *, uint32_t p) override { to->render_lines(b, out, p); }
         } fwd;
         fwd.to = ctx.ntsc; fwd.out = out.data();
         vsgc.set_render(&fwd);
@@ -960,6 +1102,8 @@ int main(int argc, char **argv) {
     for (const Scenario &sc : scenarios()) run_scenario(ctx, sc, seed++);
     check_geometry(ctx);
     check_bounds(ctx);
+    check_shr_scanline(ctx);
+    check_iigs_timing(ctx);
     check_colorburst_latency(ctx);
     check_colorburst_partial(ctx);
     if (ctx.gpu && ctx.gpu->gs_ok && ctx.gpu->src) {

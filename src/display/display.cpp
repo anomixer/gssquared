@@ -52,6 +52,8 @@
 #include "devices/displaypp/AppleIIgsColors.hpp"
 
 #include "util/DebugHandlerIDs.hpp"
+#include "util/SystemSettings.hpp"
+#include "util/MonitorControls.hpp"
 
 /*
 Index by scanner
@@ -91,6 +93,11 @@ bool update_display_apple2_cycle(display_state_t *ds) {
     display_color_engine_t engine = vs->display_color_engine;
     // Without the IIgs encoder pass, GS Composite is plain Composite.
     if (engine == DM_ENGINE_GSCOMPOSITE && !gs_gpu) engine = DM_ENGINE_NTSC;
+    // VOC chroma-key is RGB444 vs the VGC DAC, not the NTSC/GS-composite decode.
+    // Finder 640 / VideoMix white is palette $FFF; composite readback is not.
+    if (vs->base_overlay_active()) {
+        engine = DM_ENGINE_RGB;
+    }
     switch (engine) {
         case DM_ENGINE_MONO:
             tint = vs->get_mono_color();
@@ -157,16 +164,12 @@ bool update_display_apple2_cycle(display_state_t *ds) {
     ii_frame_src.w += (float)ds->hsize*2;
     ii_frame_src.h += (float)ds->vsize*2;
 
-    // TODO: content_inset offsets are fixed for default hpos/vpos/hsize/vsize (all zero).
-    // ii_frame_src above shifts/expands the source crop, so guest content moves within
-    // that rect; render_frame scales w/h from the adjusted srcrect but still applies
-    // these fixed x/y offsets. When monitor H/V calibration is non-zero, GS/OS mouse
-    // tracking (vs->content via content_inset) will misalign unless inset x/y are
-    // adjusted too, e.g. x += hsize - hpos, y += vsize - vpos (w/h unchanged).
     static constexpr SDL_FRect ii_content_inset = { 42.0f, 19.0f, 560.0f, 192.0f };
     static constexpr SDL_FRect shr_content_inset = { 48.0f, 19.0f, 640.0f, 200.0f };
-    const SDL_FRect &content_inset =
+    SDL_FRect content_inset =
         (ds->new_video & 0x80) ? shr_content_inset : ii_content_inset;
+    content_inset.x += (float)(ds->hsize - ds->hpos);
+    content_inset.y += (float)(ds->vsize - ds->vpos);
 
     SDL_SetTextureColorMod(frame_tex, tint.r, tint.g, tint.b);
     ds->video_system->render_frame(frame_tex, &ii_frame_src, nullptr, true, &content_inset);
@@ -175,8 +178,10 @@ bool update_display_apple2_cycle(display_state_t *ds) {
 }
 
 /**
- * Frame-based Apple II blit. Scanner advance for LS / step lives in
- * frame_video_update() so VBL still runs when another processor owns the frame.
+ * Frame-based Apple II blit. Scanner timing belongs to NClock / Mega II, not
+ * video_system_t. (Step-into currently pumps the scanner in gs2.cpp before
+ * calling video_system->frame(true); that pump is undesirable on IIgs and
+ * scheduled for replacement.)
  */
 
 bool update_display_apple2(display_state_t *ds) {
@@ -369,24 +374,6 @@ bool handle_display_event(display_state_t *ds, const SDL_Event &event) {
         config.gsShrPhase -= std::floor(config.gsShrPhase + 0.5f);  // keep in [-0.5, 0.5)
         static char msgbuf[128];
         snprintf(msgbuf, sizeof(msgbuf), "GS Composite SHR phase: %+.2f deg", config.gsShrPhase * 360.0f);
-        ds->event_queue->addEvent(new Event(EVENT_SHOW_MESSAGE, 0, msgbuf));
-        return true;
-    }
-    if ( (mod & (SDL_KMOD_ALT | SDL_KMOD_SHIFT)) && (key == SDLK_KP_PLUS || key == SDLK_KP_MINUS)) {
-        printf("key: %x, mod: %x\n", key, mod);
-        if (mod & SDL_KMOD_ALT) { // ALT == hue (windows key on my mac)
-            config.videoHue += ((key == SDLK_KP_PLUS) ? 0.025f : -0.025f);
-            if (config.videoHue < -0.3f) config.videoHue = -0.3f;
-            if (config.videoHue > 0.3f) config.videoHue = 0.3f;
-
-        } else if (mod & SDL_KMOD_SHIFT) { // WINDOWS == brightness
-            config.videoSaturation += ((key == SDLK_KP_PLUS) ? 0.1f : -0.1f);
-            if (config.videoSaturation < 0.0f) config.videoSaturation = 0.0f;
-            if (config.videoSaturation > 2.0f) config.videoSaturation = 2.0f;
-        }
-        ntsc_config_changed();
-        static char msgbuf[256];
-        snprintf(msgbuf, sizeof(msgbuf), "Hue set to: %f, Saturation to: %f\n", config.videoHue, config.videoSaturation);
         ds->event_queue->addEvent(new Event(EVENT_SHOW_MESSAGE, 0, msgbuf));
         return true;
     }
@@ -670,14 +657,20 @@ void set_langsel(display_state_t *ds, uint8_t value) {
     // set language for display. Only values 0-7 are valid.
     ds->vsg->set_char_set((ds->f_langsel & 0xE0) >> 5); // set LS scanner.
     
-    // TODO: set video mode timing ntsc vs pal.
+    // LANGSEL bit 4 selects the Mega II vertical counter preset.
+    if (ds->video_scanner_type == Scanner_AppleIIgs) {
+        auto *clock = static_cast<NClockIIgs *>(ds->clock);
+        auto *scanner = static_cast<VideoScannerIIgs *>(ds->video_scanner);
+        scanner->set_pal(ds->f_langsel & 0x10, clock->needs_slow_sync());
+        clock->sync_video_timing();
+    }
     // TODO: implement LANGUAGE switch (if 0, use lang 0. Otherwise use whatever lang selected.)
 }
 
 /* C02B - LANGSEL - IIgs specific */
 void display_write_C02B(void *context, uint32_t address, uint8_t value) {
     display_state_t *ds = (display_state_t *)context;
-    set_langsel(ds, value & 0b1111'1000);
+    set_langsel(ds, value);
 }
 
 uint8_t display_read_C02B(void *context, uint32_t address) {
@@ -744,12 +737,11 @@ uint8_t display_read_C02EF(void *context, uint32_t address) {
     ds->f_scanline_asserted = false;
     update_vgc_interrupt(ds, true); // should clear flag and deassert IRQ
 
-    uint16_t vcounter = ds->video_scanner->get_vcounter() & 0x1FF;
-    uint16_t hcounter = ds->video_scanner->get_hcounter() & 0x7F;
-    uint8_t c02e = (vcounter >> 1);
-    uint8_t c02f = ((vcounter & 0x1) << 7) | hcounter;
-    if (address & 0x1) return c02f;
-    else return c02e;
+    // The MMU handler runs before incr_cycles pays the PH0 alignment wait.
+    // Sample the actual slow bus slot without advancing the scanner here.
+    const bool next_slot = ds->is_iigs && static_cast<NClockIIgs *>(ds->clock)->needs_slow_sync();
+    const auto counters = ds->video_scanner->get_counters(next_slot);
+    return (address & 1) ? ((counters.v & 1) << 7) | counters.h : counters.v >> 1;
 }
 
 void display_update_video_scanner(display_state_t *ds) {
@@ -923,7 +915,8 @@ void init_mb_device_display_common(computer_t *computer, SlotType_t slot, bool c
     }
 
     // Initialize the VideoScanGenerators with the CharRom, and frame.
-    ds->frame_vsg = new(std::align_val_t(64)) FrameVSG(910, 263, vs->renderer, PIXEL_FORMAT);
+    ds->frame_vsg = new(std::align_val_t(64)) FrameVSG(
+        FrameVSG::max_width(), FrameVSG::max_height(), vs->renderer, PIXEL_FORMAT);
     ds->vsgr = new VideoScanGenerator_RGB(charrom, true, ds->frame_vsg);
     ds->vsgc = new VideoScanGenerator_Comp(charrom, false, ds->frame_vsg);
     ds->vsgc->set_render(&ds->mon_ntsc);
@@ -958,7 +951,8 @@ void init_mb_device_display_common(computer_t *computer, SlotType_t slot, bool c
     // Apple II composite decodes FrameBits (IIgs borders draw black); IIgs GS Composite
     // and Monochrome encode and decode the RGB frame.
     if (vs->get_ntsc_gpu() || (ds->is_iigs && vs->get_gscomposite_gpu())) {
-        ds->frame_ntsc = SDL_CreateTexture(vs->renderer, PIXEL_FORMAT, SDL_TEXTUREACCESS_TARGET, 910, 263);
+        ds->frame_ntsc = SDL_CreateTexture(vs->renderer, PIXEL_FORMAT, SDL_TEXTUREACCESS_TARGET,
+                                           FrameVSG::max_width(), FrameVSG::max_height());
         if (ds->frame_ntsc) {
             SDL_SetTextureBlendMode(ds->frame_ntsc, SDL_BLENDMODE_NONE);
             ds->persist = new PhosphorPersist();
@@ -996,12 +990,8 @@ void init_mb_device_display_common(computer_t *computer, SlotType_t slot, bool c
     computer->sys_event->registerHandler(SDL_EVENT_KEY_UP, [ds](const SDL_Event &event) {
         return handle_display_event(ds, event);
     });
-    computer->sys_event->registerHandler(SDL_EVENT_KEY_DOWN, [ds](const SDL_Event &event) {
-        int key = event.key.key;
-        if (/* (key == SDLK_F7) ||  */(key == SDLK_F8) || (key == SDLK_KP_PLUS) || (key == SDLK_KP_MINUS)) {
-            return true; // eat the keydown
-        }
-        if ((key == SDLK_KP_MULTIPLY || key == SDLK_KP_DIVIDE) && (event.key.mod & (SDL_KMOD_ALT | SDL_KMOD_SHIFT))) {
+    computer->sys_event->registerHandler(SDL_EVENT_KEY_DOWN, [](const SDL_Event &event) {
+        if (event.key.key == SDLK_F8) {
             return true;
         }
         return false;
@@ -1113,15 +1103,22 @@ void init_mb_device_display_common(computer_t *computer, SlotType_t slot, bool c
         set_bordercolor(ds, 0x00);
     }
 
-    vs->register_frame_processor(0, [ds](bool force_full_frame) -> bool {
-        bool ret;
-        if (ds->framebased || force_full_frame) {
-            ret = update_display_apple2(ds);
-        } else {
-            ret = update_display_apple2_cycle(ds);
-        }
-        return ret;
-    });
+    if (!vs->outputs.empty() && vs->outputs[0]) {
+        auto apple_frame = [ds](bool force_full_frame) -> bool {
+            if (ds->framebased || force_full_frame) {
+                return update_display_apple2(ds);
+            }
+            return update_display_apple2_cycle(ds);
+        };
+        vs->add_layer(*vs->outputs[0], video_layer_mode::exclusive, 0,
+            [ds, apple_frame](bool force_full_frame) -> bool {
+                if (ds->video_system && ds->video_system->base_overlay_active()) {
+                    return false;
+                }
+                return apple_frame(force_full_frame);
+            });
+        vs->add_layer(*vs->outputs[0], video_layer_mode::overlay, 0, apple_frame);
+    }
 
     if (ds->video_scanner_type == Scanner_AppleIIgs) {
         // For generating the 1sec interrupt, try to sync to real time as close to a 1 second increment as possible,
@@ -1143,6 +1140,39 @@ void init_mb_device_display_common(computer_t *computer, SlotType_t slot, bool c
             return display_debug(ds);
         }
     );
+
+    display_apply_monitor_controls(ds, SystemSettings::instance().monitor_controls());
+}
+
+void display_apply_monitor_controls(display_state_t *ds, const MonitorControls &c) {
+    if (!ds) {
+        return;
+    }
+
+    auto clamp_i = [](int32_t v, int32_t lo, int32_t hi) {
+        if (v < lo) return lo;
+        if (v > hi) return hi;
+        return v;
+    };
+    auto clamp_f = [](float v, float lo, float hi) {
+        if (v < lo) return lo;
+        if (v > hi) return hi;
+        return v;
+    };
+
+    ds->hpos = clamp_i(c.hpos, MonitorControls::kHGeomMin, MonitorControls::kHGeomMax);
+    ds->vpos = clamp_i(c.vpos, MonitorControls::kVGeomMin, MonitorControls::kVGeomMax);
+    ds->hsize = clamp_i(c.hsize, MonitorControls::kHGeomMin, MonitorControls::kHGeomMax);
+    ds->vsize = clamp_i(c.vsize, MonitorControls::kVGeomMin, MonitorControls::kVGeomMax);
+
+    const float hue = clamp_f(c.hue, MonitorControls::kHueMin, MonitorControls::kHueMax);
+    const float sat = clamp_f(c.saturation, MonitorControls::kSatMin, MonitorControls::kSatMax);
+    const bool color_changed = (config.videoHue != hue) || (config.videoSaturation != sat);
+    config.videoHue = hue;
+    config.videoSaturation = sat;
+    if (color_changed) {
+        ntsc_config_changed();
+    }
 }
 
 void init_mb_device_display(computer_t *computer, SlotType_t slot) {
