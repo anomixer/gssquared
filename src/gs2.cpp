@@ -411,7 +411,8 @@ bool run_one_frame(computer_t *computer) {
         // scheduled and the page appears completely frozen, including the
         // menu item that would resume emulation. Keep presenting the unchanged
         // frame while doing no CPU/device emulation work.
-        frame_video_update(computer, false);
+        computer->video_system->frame(false);
+        computer->debug_window->render();
 #else
         // Yield between event and debugger polls. The browser already uses RAF.
         SDL_Delay(16);
