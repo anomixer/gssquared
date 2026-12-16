@@ -138,17 +138,6 @@ static void clear_selector_output_black(video_system_t *vs) {
 void handle_disk_toggle(computer_t *computer, OSD *osd, storage_key_t key);
 
 void handle_single_event(computer_t *computer, cpu_state *cpu, SDL_Event &event) {
-    // Handle disk toggle from menu directly here where osd is accessible
-    if (event.type == gs2_app_values.menu_event_type && event.user.code == MENU_DISK_TOGGLE) {
-        const uintptr_t packed = reinterpret_cast<uintptr_t>(event.user.data1);
-        storage_key_t key;
-        key.partition = 0;
-        key.subunit = 0;
-        key.drive = static_cast<uint16_t>(packed & 0xffffu);
-        key.slot = static_cast<uint16_t>((packed >> 16) & 0xffffu);
-        handle_disk_toggle(computer, osd, key);
-        return;
-    }
     // check for system "pre" events
     if (computer->sys_event->dispatch(event)) {
         return;
@@ -424,9 +413,9 @@ bool run_one_frame(computer_t *computer) {
         // frame while doing no CPU/device emulation work.
         frame_video_update(computer, false);
 #else
-        // Native builds do not use the browser's RAF/vsync pump, but avoid a
-        // tight loop while paused.
+        // Yield between event and debugger polls. The browser already uses RAF.
         SDL_Delay(16);
+        computer->last_cycle_time = SDL_GetTicksNS();
 #endif
         return true;
     }
@@ -472,10 +461,12 @@ bool run_one_frame(computer_t *computer) {
 
         /* Emit Video Frame */
         if (ds && ds->video_scanner) {
+            display_set_rgb_pll_hold(ds, true);
             ds->video_scanner->scan_debug_frame();
         }
         // set flag to force full frame draw instead of cycle based draw.
         MEASURE(computer->display_times, computer->video_system->frame(true));
+        display_set_rgb_pll_hold(ds, false);
         computer->debug_window->render();
 
         // if we're in stepwise mode, we should increment these only if we got to end of frame.
@@ -2418,6 +2409,13 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
         BlankDiskType blank_type;
         if (blank_disk_type_from_menu(event->user.code, &blank_type)) {
             begin_new_disk_image(state, blank_type);
+            return SDL_APP_CONTINUE;
+        }
+        if (event->user.code == MENU_DISK_TOGGLE) {
+            std::unique_ptr<storage_key_t> key(static_cast<storage_key_t *>(event->user.data1));
+            if (key && state->phase == PHASE_EMULATION && state->computer) {
+                handle_disk_toggle(state->computer, osd, *key);
+            }
             return SDL_APP_CONTINUE;
         }
     }

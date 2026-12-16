@@ -48,13 +48,10 @@ void MenuInterface::diskToggle(storage_key_t key) {
 	SDL_Event event = {};
 	event.type = gs2_app_values.menu_event_type;
 	event.user.code = MENU_DISK_TOGGLE;
-	// Do not cast storage_key_t::key directly to a pointer. On wasm32 the
-	// high 32 bits (including the slot) are truncated, so File -> Drives sends
-	// the wrong storage key while the in-emulator drive drawer still works.
-	const uintptr_t packed = (static_cast<uintptr_t>(key.slot) << 16)
-	                       | static_cast<uintptr_t>(key.drive);
-	event.user.data1 = reinterpret_cast<void*>(packed);
-	SDL_PushEvent(&event);
+	event.user.data1 = new storage_key_t(key);
+	if (!SDL_PushEvent(&event)) {
+		delete static_cast<storage_key_t *>(event.user.data1);
+	}
 }
 
 void MenuInterface::openSystemConfig() { pushMenuEvent(MENU_OPEN_CONFIG); }
