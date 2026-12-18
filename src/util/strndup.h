@@ -4,7 +4,7 @@
 #include <string.h>
 #include <stdlib.h>
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(GS2_HAVE_STRNDUP)
 // Windows implementation of strndup
 static inline char* strndup(const char* s, size_t n) {
     size_t len = strnlen(s, n);

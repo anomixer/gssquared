@@ -250,6 +250,11 @@ function(configure_sdl_builds)
     # we exclude from the web build, so skip building it entirely there.
     if(NOT EMSCRIPTEN)
         add_subdirectory(${CMAKE_SOURCE_DIR}/vendored/SDL_net)
+        if(MINGW AND TARGET SDL3_net-shared)
+            # SDL_net 3.2.0 defines static read()/write() helpers on Windows that
+            # collide with MinGW-w64 <io.h> oldnames pulled in via SDL 3.4's <wchar.h>.
+            target_compile_definitions(SDL3_net-shared PRIVATE NO_OLDNAMES)
+        endif()
     endif()
     set(BUILD_SHARED_LIBS OFF)
 endfunction()
@@ -266,6 +271,14 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_CXX_STANDARD 17)
 #set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED True)
+
+if(WIN32)
+    include(CheckCXXSymbolExists)
+    check_cxx_symbol_exists(strndup "string.h" GS2_HAVE_STRNDUP)
+    if(GS2_HAVE_STRNDUP)
+        add_compile_definitions(GS2_HAVE_STRNDUP=1)
+    endif()
+endif()
 
 # The whole web build (SDL, the gs2_* libs, and the executable) must be compiled
 # with atomics/shared-memory enabled, otherwise wasm-ld refuses to link a
