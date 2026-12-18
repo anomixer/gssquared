@@ -38,8 +38,7 @@ class Woz_Nibblizer;
 //
 //   - how set_phase()/set_hdsel() affects the drive (5.25 stepper detent
 //     vs. 3.5 CA0-2/SEL/LSTRB 16-way status/control selector);
-//   - how CPU cycles convert to head advance (head_advance_per_cycle(),
-//     4 cycles per bit cell on 5.25 vs. 2 cycles per bit cell on 3.5);
+//   - the clock source (CPU cycles on 5.25, video cycles on 3.5);
 //   - which WOZ TMAP slot corresponds to the current head position
 //     (current_tmap_index(), quarter-track vs. track*2+side).
 class Floppy_woz /* : public FloppyDrive */ {
@@ -49,7 +48,6 @@ protected:
     static constexpr uint64_t POSITION_FP_SHIFT = 3+4;
     static constexpr uint64_t POSITION_FP_MUL = 8*16;
     static constexpr uint64_t POSITION_FP_MASK = POSITION_FP_MUL - 1;
-    static constexpr uint64_t POSITION_ADV_PER_CYCLE = 16;
 
     struct Position {
         uint64_t pos;
@@ -64,13 +62,20 @@ protected:
     // Non-const because write_pulse() mutates bits in place.
     woz_track_t *cur_track_ptr = nullptr;
 
-    // Physical disk position in 1/8-bit-cell units.
-    //   bit index into track = position >> 3  (mod track_bits)
-    //   advance per CPU cycle = head_advance_per_cycle()
+    // Positions use 1/128 cells for bitstreams and 125 ns ticks for flux.
     uint64_t last_cycle = 0;
     uint64_t read_position = 0;  // where the LSS has consumed bits to
     uint64_t head_position = 0;  // true simulated angular head position
-    uint64_t advance_per_cycle = 0;
+    uint64_t bitstream_remainder = 0; // denominator: base rate × ticks per cell
+
+    static constexpr unsigned MAX_BITS_TO_SIM = 32;
+    struct FluxSample { uint32_t tick; uint8_t bit; };
+    FluxSample flux_samples[MAX_BITS_TO_SIM];
+    unsigned pending_flux = 0;
+    uint64_t flux_remainder = 0; // fractional tick numerator, denominator is the base clock rate
+    bool on_flux() const { return cur_track_ptr && cur_track_ptr->is_flux(); }
+    unsigned advance_flux(uint64_t elapsed);
+    void debug_position(DebugFormatter *f);
 
     bool     enable        = false;  // IWM drive selected (ENABLE'). On 5.25 this
                                      // doubles as motor-on; on 3.5 the spindle is
@@ -99,11 +104,6 @@ protected:
     // RNG used when four zero bits in a row trip the "fake bit" shim,
     // mirroring real WOZ-unclean track behaviour.
     uint8_t get_random_bit();
-
-    // Hook: how many 1/8-bit-cell units head_position advances per CPU cycle.
-    //   5.25: 2  (4 cycles per bit cell @ 4 us)
-    //   3.5 : 4  (2 cycles per bit cell @ 2 us)
-    virtual uint64_t head_advance_per_cycle() const = 0;
 
     // Hook: which WOZ TMAP slot (0..159) identifies the track currently
     // under the head. 5.25 returns the quarter-track index; 3.5 returns
@@ -155,7 +155,7 @@ public:
 
     // Advance the head based on elapsed cycles since the previous call;
     // returns how many whole bit cells the LSS should clock through.
-    virtual uint64_t fast_forward(/* uint64_t now */);
+    virtual uint64_t fast_forward(bool sync_write = false);
 
     inline uint8_t get_write_protect() { return write_protect; }
 
@@ -184,6 +184,10 @@ public:
     virtual void debug(DebugFormatter *f) = 0;
 
     void tick_no_write() {
+        if (on_flux()) {
+            if (pending_flux) read_position = flux_samples[--pending_flux].tick;
+            return;
+        }
         read_position += POSITION_FP_MUL;
         if (cur_track_ptr && cur_track_ptr->bit_count > 0) {
             read_position %= cur_track_ptr->bit_count * POSITION_FP_MUL;

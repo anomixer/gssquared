@@ -13,8 +13,7 @@
 #include "util/printf_helper.hpp"
 #include "render/GSRGB_LUT.hpp"
 
-// All modes share the scanline's write position. Only the offset survives a
-// scan-buffer drain: the next SDL texture lock may return different memory.
+// All modes share the scanline's write position across scan-buffer drains.
 class VideoScanGenerator_RGB::PixelCursor {
 public:
     PixelCursor(FrameVSG &frame, uint32_t y) noexcept : frame_(frame) { load(y); }
@@ -132,64 +131,64 @@ inline void VideoScanGenerator_RGB::add_dhires_bits(uint8_t main_byte, uint8_t a
     }
 }
 
-inline void VideoScanGenerator_RGB::hires_start() {
-    bit_stream.clear();
+inline void VideoScanGenerator_RGB::shift_hires_bits(int count) {
+    for (int i = 0; i < count; ++i) {
+        shiftreg = (shiftreg << 1) | bit_stream.front();
+        bit_stream.pop();
+    }
+    shiftreg &= 0x7FF;
 }
 
-// on new scanline, shiftreg is initialized to 0.
-// in one cycle, we're going to emit 14 pixels.
-// Perform hgr lookup. This gets us next 14 dots of info.
-// Each 11-bit lookup gets us 4 pixels.
-// cycle -1: preload 3.
-// cycle 0: add 14 bits; have 17 bits.
-// execute pixel emission loop until we have less than 7 or fewer bits left in shift reg.
-
-inline void VideoScanGenerator_RGB::emit_hires_pixels(PixelCursor &cursor) {
+inline void VideoScanGenerator_RGB::emit_hires_pixels(PixelCursor &cursor, int first, int end) {
     const uint16_t pixels = lut[shiftreg];
-    cursor.push(hgr_lut[(pixels >> 12) & 0xF]);
-    cursor.push(hgr_lut[(pixels >> 8) & 0xF]);
-    cursor.push(hgr_lut[(pixels >> 4) & 0xF]);
-    cursor.push(hgr_lut[pixels & 0xF]);
+    for (int i = first; i < end; ++i)
+        cursor.push(hgr_lut[(pixels >> (12 - 4 * i)) & 0xF]);
 }
 
-inline void VideoScanGenerator_RGB::render_hires(PixelCursor &cursor) {
-    // rgb, we are always in color mode, and text is always rendered artifact-free.
-
-    bool bit;
-
-    if (hcount == 0) { // preload shift reg
-        for (int i = 0; i < 3-phase_offset; i++) {
-            bit = bit_stream.front(); bit_stream.pop();
-            shiftreg = ((shiftreg << 1) | bit);
-        }
+inline void VideoScanGenerator_RGB::render_hires(PixelCursor &cursor, bool double_hires) {
+    if (!hires_lookahead) {
+        hires_lookahead = double_hires ? 2 : 3;
+        // Keep lookup groups aligned to the scanline. On odd cycles the
+        // first two pixels of the group were written by the previous mode.
+        const int skip = (hcount * CELL_WIDTH) % 4;
+        shift_hires_bits(hires_lookahead - skip + 4);
+        emit_hires_pixels(cursor, skip);
     }
-    phase_offset = 0;
-
     while (bit_stream.size() >= 4) {
-        // fetch 4 bits at a time
-        for (int i = 0; i < 4; i++) {
-            bit = bit_stream.front(); bit_stream.pop();
-            shiftreg = ((shiftreg << 1) | bit);
-        }
-        shiftreg = shiftreg & 0x7FF; // 11 bits
+        shift_hires_bits(4);
         emit_hires_pixels(cursor);
     }
-    // if we're at end of scanline and have less than 4 bits left do something about it..
-    if (hcount == 39) {
-        int cnt = bit_stream.size();
-        assert(true);
-        // we need to add extra bits to make the remainder four bits.
-        for (int i = 0; i < cnt; i++) {
-            bit = bit_stream.front(); bit_stream.pop();
-            shiftreg = ((shiftreg << 1) | bit);
-        }
-        for (int i = 0; i < 4-cnt; i++) {
-            shiftreg = ((shiftreg << 1) | 0);
-        }
-        shiftreg = shiftreg & 0x7FF; // 11 bits
-        emit_hires_pixels(cursor);
-    }
+    if (hcount == 39) hires_flush(cursor);
+}
 
+inline void VideoScanGenerator_RGB::hires_flush(PixelCursor &cursor) {
+    // Every input dot is accounted for except the lookahead and queued
+    // bits. Pad with black and write only those outstanding pixels.
+    int pending = hires_lookahead + bit_stream.size();
+    while (pending > 0) {
+        while (bit_stream.size() < 4) bit_stream.push(0);
+        shift_hires_bits(4);
+        emit_hires_pixels(cursor, 0, std::min(pending, 4));
+        pending -= 4;
+    }
+    hires_lookahead = 0;
+    shiftreg = 0;
+    lastByte = 0;
+}
+
+// Show the last few dots of a partial HGR/DHGR run against black. The
+// next sample must replace these provisional colors with real lookahead.
+// The cursor is a copy, so the committed write position stays put.
+void VideoScanGenerator_RGB::preview_hires(PixelCursor cursor) {
+    const auto bits = bit_stream;
+    const auto shift = shiftreg;
+    const auto lookahead = hires_lookahead;
+    const auto byte = lastByte;
+    hires_flush(cursor);
+    bit_stream = bits;
+    shiftreg = shift;
+    hires_lookahead = lookahead;
+    lastByte = byte;
 }
 
 inline void VideoScanGenerator_RGB::render_hires_mono(PixelCursor &cursor) {
@@ -205,8 +204,7 @@ inline void VideoScanGenerator_RGB::render_hires_mono(PixelCursor &cursor) {
 
 void VideoScanGenerator_RGB::clear_vsync_tail()
 {
-    // VSYNC splits a blank line. The next lock may return different streaming
-    // memory, so clear the unwritten portion on each side of the split.
+    // VSYNC splits a blank line. Clear the unwritten portion on each side.
     if (beam_v >= FrameVSG::max_height()) return;
     const auto black = RGBA_t::make(0, 0, 0, 0xFF);
     const unsigned written = frame_vsg->horizontal_position();
@@ -265,16 +263,26 @@ int VideoScanGenerator_RGB::raster_dots(PixelCursor &cursor, const Scan_t &scan)
     return dots;
 }
 
-/**
- * Processes ScanBuffer (which is all the )
- */
-void VideoScanGenerator_RGB::generate_frame(ScanBuffer *frame_scan)
+bool VideoScanGenerator_RGB::generate_step(ScanBuffer *samples)
+{
+    // RUN stops at VSYNC, leaving the start of the next frame queued.
+    // Dim that last full raster once, even when we stopped exactly at sync.
+    bool changed = at_vsync || samples->get_count();
+    if (at_vsync) frame_vsg->darken();
+    while (samples->get_count()) {
+        if (generate_frame(samples) == ScanResult::VSYNC_REACHED) frame_vsg->darken();
+    }
+    at_vsync = false;
+    return changed;
+}
+
+// Drain through the first VSYNC or the last available command. A debugger
+// step can end anywhere, including between an SCB and its palette reads.
+ScanResult VideoScanGenerator_RGB::generate_frame(ScanBuffer *frame_scan)
 {
     uint64_t fcnt = frame_scan->get_count();
-    if (fcnt == 0) {
-        //printf("Warning: no data in ScanBuffer\n");
-        return;
-    }
+    if (fcnt == 0) return ScanResult::BUFFER_EMPTY;
+    at_vsync = false;
 
     if (raster_.begin_drain()) {
         std::fill_n(frame_vsg->line(0), frame_vsg->horizontal_position(),
@@ -284,12 +292,6 @@ void VideoScanGenerator_RGB::generate_frame(ScanBuffer *frame_scan)
     if (dump_next_frame) {
         //frame_scan->saveToFile("scan_buffer.txt");
         dump_next_frame = false;
-    }
-
-    flash_counter++;
-    if (flash_counter > 14) {
-        flash_state = !flash_state;
-        flash_counter = 0;
     }
 
     PixelCursor cursor(*frame_vsg, beam_v);
@@ -311,6 +313,12 @@ void VideoScanGenerator_RGB::generate_frame(ScanBuffer *frame_scan)
 
         // SCB, palette and sync commands do not consume raster time.
         const bool raster = eff_mode <= VM_SHR || eff_mode == VM_BLANK || eff_mode == VM_BORDER_COLOR;
+        // Finish the previous run before raster timing samples the cursor.
+        // Palette and SCB commands do not interrupt the pixel stream.
+        const bool buffered = eff_mode == VM_HIRES || eff_mode == VM_HIRES_NOSHIFT ||
+                              (eff_mode == VM_DHIRES && !dhgr_mono_mode);
+        if (hires_lookahead && !buffered && (raster || eff_mode == VM_HSYNC || eff_mode == VM_VSYNC))
+            hires_flush(cursor);
         const int dots = raster ? raster_dots(cursor, scan) : 0;
 
         switch (eff_mode) {
@@ -326,11 +334,12 @@ void VideoScanGenerator_RGB::generate_frame(ScanBuffer *frame_scan)
                 record_line();
                 vcount = 0;
                 beam_v = 0;
-                beam_h = 0;
-                frame_vsg->set_line_v(beam_v); // move V but not H
+                // VSYNC occurs mid-line. Only HSYNC resets the horizontal slot.
+                frame_vsg->set_line_v(beam_v);
                 sawdata = false;
-                return;
-                //break;
+                advance_flash_on_vsync();
+                at_vsync = true;
+                return ScanResult::VSYNC_REACHED;
 
             case VM_HSYNC: {
                     cursor.save();
@@ -534,27 +543,19 @@ void VideoScanGenerator_RGB::generate_frame(ScanBuffer *frame_scan)
                 color_delay_mask = 0x7F;
 
             case VM_HIRES: {
-                    if (hcount == 0) {
-                        phase_offset = 0; // 0 or 1
-                        hires_start();
-                    }
                     uint8_t byte = scan.mainbyte & color_delay_mask;
                     add_hires_bits(byte);
-                    render_hires(cursor);
+                    render_hires(cursor, false);
                 }
                 color_delay_mask = 0xFF;
                 hcount++;
                 break;
 
             case VM_DHIRES: {
-                    if (hcount == 0) {
-                        phase_offset = 1; // 0 or 1
-                        hires_start();
-                    }
                         
                     add_dhires_bits(scan.mainbyte, scan.auxbyte);
                     if (dhgr_mono_mode) render_hires_mono(cursor);
-                    else render_hires(cursor);
+                    else render_hires(cursor, true);
                 }
                 hcount++;
                 break;
@@ -563,8 +564,11 @@ void VideoScanGenerator_RGB::generate_frame(ScanBuffer *frame_scan)
                 assert(false); // should not get here.
                 break;
         }
-        beam_h++;
+        if (raster) ++beam_h;
     }
-    cursor.save(); // The buffer can run out in the middle of a scanline.
+    cursor.save();
+    if (hires_lookahead) preview_hires(cursor);
+    if (beam_h) record_line();
+    return ScanResult::BUFFER_EMPTY;
 }
 

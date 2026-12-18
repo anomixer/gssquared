@@ -10,7 +10,7 @@ GS2 supports the following virtual disk media formats:
 | .2mg | 140K, 800K | 5.25 and 3.5 |
 | .woz 1.0 | 140K, 800K | 5.25 and 3.5 |
 | .woz 2.0 | 140K, 800K | 5.25 and 3.5 |
-| .woz 2.1 | — | Not supported yet |
+| .woz 2.1 | 140K, 800K | Images containing flux tracks mount read-only, including their bitstream tracks. Bitstream-only images retain normal write support. |
 | .hdv, .img, .hda | any | Can be any size, raw block device. * |
 | .iso | any | CD-ROM dump: raw 512-byte blocks, always write-protected * |
 | .pmap | any .2mg, .hdv, .img, .hda, .po, .iso | "Partition Map" to mount multiple hard drive images at once |
@@ -84,6 +84,20 @@ The image is write-protected. Run the installer on that volume; it has options t
 You can mount any exactly 140K disk image to a 5.25" drive. Changes written to these drives are held in memory until you unmount them. At that time the system will ask if you want to save changes back to the original disk image file.
 
 Because .nib format loses information about which FF nybbles are 10-bit sync bytes and which are regular data bytes, it is not possible to safely/accurately convert .nib to .woz. We can load them, however, we cannot write them. So they are mounted readonly (write protected).
+
+Bare read-only NIB images also lack a physical track map. For compatibility
+with AppleWin, GSSquared reads the nearest whole track, choosing the lower
+track on an exact half-track tie. Quarter-track index `q` maps to
+`(q + 1) / 4` using integer division while the result is in 0–34.
+This convention applies only to bare NIB imports. Native WOZ maps, including
+empty positions, remain authoritative.
+
+In [#268](https://github.com/jawaidbazyar2/gssquared/issues/268), the F-15
+Strike Eagle NIB loader read the latch 2,636 times at 33.5 before failing
+on an empty position. Mapping 33.5 to track 33 let it continue to 34.
+The [Arqyv rev. 1 WOZ](https://arqyv.net/titles/f-15-strike-eagle) leaves
+33.5 empty and its loader crosses that position without polling the latch.
+The two images exercise different boot sequences.
 
 * 3.5" Drives
 

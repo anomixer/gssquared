@@ -168,8 +168,7 @@ int Woz_Nibblizer_525::import_from_nib(Woz& woz, const media_descriptor* media) 
     }
     woz_image_t& m_image = woz.image();
     // Reset the in-memory image.
-    std::fill(std::begin(m_image.tmap), std::end(m_image.tmap), 0xFF);
-    m_image.tracks.clear();
+    m_image = woz_image_t{};
     m_image.tracks.reserve(TRACKS_PER_DISK);
 
     // Populate INFO fields.
@@ -181,15 +180,23 @@ int Woz_Nibblizer_525::import_from_nib(Woz& woz, const media_descriptor* media) 
     m_image.info.boot_sector_format = 1;   // 16-sector
     m_image.info.disk_sides         = 1;
 
+    // Bare read-only NIBs have no head-position map. Follow AppleWin's
+    // convention: nearest whole track, ties toward the lower track.
+    // F-15 Strike Eagle reads at 33.5 (#268). Keep the original mapping
+    // for embedded 2MG data and never alias writes across half-tracks.
+    const bool map_half_tracks = media->write_protected && media->data_offset == 0;
     for (int t = 0; t < TRACKS_PER_DISK; t++) {
-        uint8_t trk_idx = static_cast<uint8_t>(m_image.tracks.size());
+        const auto trk_idx = static_cast<uint8_t>(m_image.tracks.size());
         m_image.tracks.push_back(
             build_track_from_nib(nib.tracks[t].data, nib.tracks[t].size));
 
-        // Map the whole track and the adjacent T.25 quarter-track.
-        int qt = t * 4;
-        if (qt     < 160) m_image.tmap[qt]     = trk_idx;  // T.00
-        if (qt + 1 < 160) m_image.tmap[qt + 1] = trk_idx;  // T.25 (readable)
+        const int qt = t * 4;
+        m_image.tmap[qt] = trk_idx;
+        m_image.tmap[qt + 1] = trk_idx;
+        if (map_half_tracks) {
+            if (qt > 0) m_image.tmap[qt - 1] = trk_idx;
+            m_image.tmap[qt + 2] = trk_idx;
+        }
     }
 
    /*  if (woz.save("debug.woz") != 0) {
@@ -256,8 +263,7 @@ int Woz_Nibblizer_525::import_block_image(Woz& woz, const media_descriptor* medi
     woz_image_t &m_image = woz.image();
 
     // Reset the in-memory image.
-    std::fill(std::begin(m_image.tmap), std::end(m_image.tmap), 0xFF);
-    m_image.tracks.clear();
+    m_image = woz_image_t{};
     m_image.tracks.reserve(TRACKS_PER_DISK);
 
     // Populate INFO fields appropriate for an imported disk.

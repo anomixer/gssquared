@@ -74,7 +74,7 @@ From [Documentation.md](Documentation.md), [AppleIIgs.md](AppleIIgs.md), [AppleI
 
 From [Documentation.md](Documentation.md), [Woz.md](Woz.md), [IWM.md](IWM.md), [DiskII.md](DiskII.md), [DevelopLog.md](DevelopLog.md):
 
-- [ ] WOZ 2.1 support
+- [x] WOZ 2.1 flux track playback (read-only)
 - [X] Respect WOZ bit-timing field (Border Zone disk 2 is very slow)
 - [ ] .nib 13-sector disks (size collision with DOS 3.3 .nib; need better detection)
 - [ ] DOS 3.2 Disk II ROM variant + import conversion for 116K images
@@ -327,7 +327,7 @@ Shaders Galore to move a lot of rendering into GPU:
 
     [X] Switch monochrome render to shader and handle phosphor persistence on green/amber/white displays. Implemented as a single GPU history texture: each frame it is faded by a per-color factor (mono_persistence_table) and the new mono frame is max-blended in (PhosphorPersist).
 
-    [ ] SHR Shader to correctly render 14/16mhz pixel dot rate speed shifts
+    [X] SHR Shader to correctly render 14/16mhz pixel dot rate speed shifts
 
     [X] IIgs PAL timing mode (50Hz/60Hz switching)
 
@@ -361,7 +361,7 @@ Shaders Galore to move a lot of rendering into GPU:
 
 ## V1.x Bug Fixes
 
-[ ] debugger single-step video desynchronize
+[X] debugger single-step video desynchronize
 
 [ ] Eliminate some Code Smells (display could use some reorg)
 

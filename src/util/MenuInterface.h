@@ -40,6 +40,8 @@ public:
 	void machineReset();
 	void machineRestart();
 	void machinePauseResume();
+	void machineControlPanel();
+	bool canOpenControlPanel() const;
 	void machineCaptureMouse();
 	void setSpeed(int speed_id);
 	void setMonitor(int monitor_id);
@@ -80,6 +82,7 @@ public:
 	void setControllerMode(int mode);
 	void setJoyportSelect(int select);
 	void setAppleKeyLayout(int layout);
+	void toggleDeleteAsBackspace();
 
 	int  getCurrentSpeed();
 	int  getCurrentMonitor();
@@ -110,6 +113,8 @@ public:
 	int  getCurrentControllerMode();
 	int  getJoyportSelect();
 	int  getAppleKeyLayout();
+	bool canToggleDeleteAsBackspace() const;
+	bool getDeleteAsBackspace();
 	std::vector<MenuDriveInfo> getDriveList();
 };
 

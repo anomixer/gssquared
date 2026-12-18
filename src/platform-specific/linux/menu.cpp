@@ -218,6 +218,8 @@ static void build_menu_bar()
         if (ImGui::MenuItem("Reset"))         mi->machineReset();
         if (ImGui::MenuItem("Restart"))       mi->machineRestart();
         if (ImGui::MenuItem("Pause / Resume")) mi->machinePauseResume();
+        if (ImGui::MenuItem("Control Panel (Ctrl-Open Apple-Esc)", nullptr, false, mi->canOpenControlPanel()))
+            mi->machineControlPanel();
         ImGui::Separator();
         if (ImGui::MenuItem("Capture Mouse")) mi->machineCaptureMouse();
         if (!running) ImGui::EndDisabled();
@@ -309,7 +311,7 @@ static void build_menu_bar()
 
         ImGui::Separator();
 
-        if (begin_menu("Apple Keys")) {
+        if (begin_menu("Keyboard")) {
             int cur = mi->getAppleKeyLayout();
             struct { const char *label; int layout; } layouts[] = {
                 { "Command = Open Apple",     0 },
@@ -321,6 +323,9 @@ static void build_menu_bar()
                 if (ImGui::MenuItem(layout.label, nullptr, checked))
                     mi->setAppleKeyLayout(layout.layout);
             }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Delete as Backspace", nullptr, mi->getDeleteAsBackspace(), mi->canToggleDeleteAsBackspace()))
+                mi->toggleDeleteAsBackspace();
             end_menu();
         }
 
