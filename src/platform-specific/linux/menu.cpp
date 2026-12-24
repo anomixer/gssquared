@@ -12,6 +12,7 @@
 #include "util/CheckForUpdates.hpp"
 #include "util/MenuInterface.h"
 #include "gs2.hpp"
+#include "paths.hpp"
 
 static constexpr float MENU_FONT_SIZE = 20.0f;
 
@@ -326,6 +327,8 @@ static void build_menu_bar()
             ImGui::Separator();
             if (ImGui::MenuItem("Delete as Backspace", nullptr, mi->getDeleteAsBackspace(), mi->canToggleDeleteAsBackspace()))
                 mi->toggleDeleteAsBackspace();
+            if (ImGui::MenuItem("Show IIgs Keyboard", nullptr, mi->keyboardWindowOpen(), mi->canShowKeyboardWindow()))
+                mi->toggleKeyboardWindow();
             end_menu();
         }
 
@@ -498,7 +501,7 @@ void initMenu(SDL_Window *window)
     io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange; // don't let ImGui hide the cursor
 
     // Load project font at a comfortable size; fall back to built-in if not found
-    std::string font_path = gs2_app_values.base_path + "fonts/OpenSans-Regular.ttf";
+    std::string font_path = Paths::resource("fonts/OpenSans-Regular.ttf");
     ImFont *font = io.Fonts->AddFontFromFileTTF(font_path.c_str(), MENU_FONT_SIZE);
     if (!font) {
         SDL_Log("initMenu: could not load %s, using default font", font_path.c_str());
@@ -514,6 +517,11 @@ void initMenu(SDL_Window *window)
     style.Colors[ImGuiCol_HeaderHovered] = ImVec4(0.35f, 0.35f, 0.65f, 0.90f);
 
     ImGui_ImplSDL3_InitForSDLRenderer(window, renderer);
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+    // On X11 the menu backend releases SDL's global mouse capture every
+    // idle frame, cancelling clicks held in the separate IIgs keyboard.
+    ImGui_ImplSDL3_SetMouseCaptureMode(ImGui_ImplSDL3_MouseCaptureMode_Disabled);
+#endif
     ImGui_ImplSDLRenderer3_Init(renderer);
 
     g_imgui_inited = true;

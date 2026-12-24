@@ -35,6 +35,7 @@ struct video_system_t; // same.
 class Mounts;
 class Connections;
 class SerialPortManager;
+struct VocInput;
 class VideoScannerII;
 class ResetController;
 class BreakpointTable;
@@ -64,7 +65,7 @@ enum : uint32_t {
     DEVOP_STATE_SET = 2,
 };
 
-/** Headless constructor. Defined only by the unbuilt apps/iiemmutest. */
+/** Headless constructor. Defined only by the unbuilt tests/harnesses/iiemmutest. */
 struct computer_bare_t {};
 
 struct computer_t {
@@ -120,6 +121,7 @@ struct computer_t {
     Mounts *mounts = nullptr;
     Connections *connections = nullptr;
     SerialPortManager *serial_ports = nullptr;
+    VocInput *voc_input = nullptr; // owned by the Video Overlay Card
 
     /** UI drive key used by File > Mount Drivers (BazFast 3 + drivers.hdv). */
     std::optional<storage_key_t> drivers_mount_key;

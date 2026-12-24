@@ -20,10 +20,12 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cerrno>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <optional>
+#include <system_error>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -880,18 +882,26 @@ bool SystemConfig::finalize_load(std::string& error_out) {
 }
 
 bool SystemConfig::load_gs2(const std::string& path, std::string& error_out) {
-    std::error_code ec;
-    if (path.empty() || !std::filesystem::exists(path, ec) || !std::filesystem::is_regular_file(path, ec)) {
+    const auto filename = std::filesystem::u8path(path);
+    std::ifstream input;
+    errno = 0;
+    input.open(filename, std::ios::binary);
+    if (!input.is_open()) {
         if (fallback_to_settings(path, error_out)) {
             return true;
         }
-        error_out = "File not found: " + path;
+        const int code = errno;
+        error_out = "Cannot open file for reading";
+        if (code != 0) {
+            error_out += ": " + std::generic_category().message(code)
+                       + " (errno " + std::to_string(code) + ")";
+        }
         return false;
     }
 
     toml::table table;
     try {
-        table = toml::parse_file(path);
+        table = toml::parse(input, path);
     } catch (const toml::parse_error& err) {
         if (fallback_to_settings(path, error_out)) {
             return true;

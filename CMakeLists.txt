@@ -31,7 +31,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # Define base version (major.minor)
 set(VERSION_MAJOR "1")
-set(VERSION_MINOR "1")
+set(VERSION_MINOR "2")
 
 # Get git commit count for patch version (auto-incrementing)
 find_package(Git QUIET)
@@ -602,6 +602,13 @@ add_library(gs2_util src/util/media.cpp src/util/apm.cpp src/util/ResourceFile.c
     src/util/MenuInterface.cpp src/util/BlankDisk.cpp src/util/ProDOSFormat.cpp
     src/util/CheckForUpdates.cpp)
 
+add_library(gs2_osk STATIC
+    src/ui/osk/IIgsKeyboard.cpp
+    src/ui/osk/OnScreenKeyboard.cpp
+    src/ui/osk/PhysicalHighlights.cpp
+)
+target_link_libraries(gs2_osk PUBLIC ${GS2_SDL3_TTF} PRIVATE gs2_paths)
+
 add_library(gs2_ui src/ui/AssetAtlas.cpp src/ui/Container.cpp src/ui/DiskII_Button.cpp src/ui/AppleDisk_525_Button.cpp src/ui/AppleDisk_35_Button.cpp src/ui/Unidisk_Button.cpp
     src/ui/MousePositionTile.cpp src/ui/OSD.cpp src/ui/Tile.cpp src/ui/Button.cpp src/ui/MainAtlas.cpp src/ui/ModalContainer.cpp
     src/ui/FadeButton.cpp src/ui/Clipboard.cpp src/ui/ScreenshotWriter.cpp src/ui/TextInput.cpp src/ui/SelectSystem.cpp src/ui/SystemButton.cpp
@@ -630,7 +637,7 @@ add_library(gs2_ntsc
     src/display/PhosphorPersist.cpp
 )
 
-target_link_libraries(gs2_displaypp PUBLIC gs2_ntsc)
+target_link_libraries(gs2_displaypp PUBLIC gs2_ntsc gs2_paths)
 
 #add_library(gs2_diskii src/devices/diskii/ndiskii.cpp)
 
@@ -737,7 +744,7 @@ if(WIN32)
     target_link_libraries(gs2_debugger ws2_32)
 endif()
 # Connections.cpp constructs SerialDevice subclasses; link after gs2_util for GNU ld.
-target_link_libraries(gs2_util PUBLIC gs2_serial_devices ${GS2_SDL3} ${GS2_SDL3_TTF} gs2_toml)
+target_link_libraries(gs2_util PUBLIC gs2_paths gs2_serial_devices ${GS2_SDL3} ${GS2_SDL3_TTF} gs2_toml)
 target_link_libraries(gs2_computer ${GS2_SDL3_TTF})
 target_link_libraries(gs2_cpu gs2_trace)
 target_link_libraries(gs2_mmu gs2_trace gs2_cpu)
@@ -767,6 +774,7 @@ if(WIN32)
 endif()
 add_executable(GSSquared src/gs2.cpp src/debug.cpp  src/opcodes.cpp 
     src/platforms.cpp
+    src/ui/osk/OnScreenKeyboardController.cpp
     src/slots.cpp src/systemconfig.cpp
     src/videosystem.cpp
     src/util/AudioSystem.cpp
@@ -788,6 +796,7 @@ if(WIN32)
 endif()
 target_link_libraries(GSSquared 
     PUBLIC
+    gs2_osk
     gs2_cpu_new
     gs2_computer
     gs2_mmu
@@ -837,71 +846,20 @@ target_link_libraries(GSSquared
 # Ensure building just GSSquared still triggers the resource assembly step.
 add_dependencies(GSSquared assemble_resources)
 
-# The auxiliary apps are developer tools and are not part of the web build.
+# Native developer tools and test harnesses are excluded from the web build.
 if(NOT EMSCRIPTEN)
     enable_testing()
 
-    add_subdirectory(apps/adbtest)
-
-    add_subdirectory(apps/mbtest)
-
-    #add_subdirectory(apps/nibblizer)
-    #add_subdirectory(apps/denibblizer)
-    add_subdirectory(apps/vgatext)
-
-    add_subdirectory(apps/ntsc1120)
-
-    add_subdirectory(apps/ssppu)
-
-    add_subdirectory(apps/diskid)
-
-    # Temporary disabled, need to refactor it to match new nibblizer API.
-    add_subdirectory(apps/wozutil)
-
-    #add_subdirectory(apps/speaker) # Temporarily remove until I make a "fake computer" interface.
-
-    add_subdirectory(apps/gstrace)
-
-    add_subdirectory(apps/iigsmmutest)
-
-    add_subdirectory(apps/mmutest)
-
-    # iiemmutest drove the removed iiememory device. The golden and oracle stay
-    # for iiemmu2test. Do not build apps/iiemmutest.
-    add_subdirectory(apps/iiemmu2test)
-
-    add_subdirectory(apps/cputest)
-
-    add_subdirectory(apps/montest)
-
-    add_subdirectory(apps/cycletest)
-
-    add_subdirectory(apps/uartbaudtest)
-
-    #add_subdirectory(apps/dpp)
-    add_subdirectory(apps/vpp)
-    add_subdirectory(apps/vsgtest)
-
-    add_subdirectory(apps/iieromcsum)
-
     add_subdirectory(apps/binprint)
-
-    add_subdirectory(apps/cpu816test)
-
-    add_subdirectory(apps/cpuperftest)
-
+    add_subdirectory(apps/diskid)
+    add_subdirectory(apps/gstrace)
+    add_subdirectory(apps/iieromcsum)
+    add_subdirectory(apps/ntsc1120)
     add_subdirectory(apps/ui)
-
-    add_subdirectory(apps/rtctest)
-
-    add_subdirectory(apps/doc)
-
-    add_subdirectory(apps/mousebugtest)
-
-    add_subdirectory(apps/systemconfigtest)
-    add_subdirectory(apps/gs2packtest)
-
-    add_subdirectory(apps/ssgputexttest)
+    add_subdirectory(apps/vgatext)
+    add_subdirectory(apps/vpp)
+    add_subdirectory(apps/wozutil)
+    add_subdirectory(tests)
 endif()
 
 ################################################################################
@@ -1321,6 +1279,8 @@ if((UNIX) AND NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND NOT EMSCRIPTEN)
         set(GS2_GNU_INSTALL_DIRS ON)
         include(GNUInstallDirs)
         set(GS2_INSTALL_DATADIR "${CMAKE_INSTALL_DATADIR}/GSSquared")
+        file(RELATIVE_PATH GS2_RELATIVE_DATADIR "${CMAKE_INSTALL_FULL_BINDIR}"
+            "${CMAKE_INSTALL_FULL_DATADIR}/GSSquared")
         install(TARGETS GSSquared
             TYPE RUNTIME
             COMPONENT Runtime
