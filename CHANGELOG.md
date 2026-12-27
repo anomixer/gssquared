@@ -20,6 +20,7 @@ Covers commits after `v1.1.0` through `0dd4b52` (2026-12-22).
 
 ### Bug Fixes
 
+- **IIgs ADB SRQ commands.** Implemented `ENABLE SRQ ON DEVICE` (`$50`–`$5F`) and `DISABLE SRQ ON DEVICE` (`$70`–`$7F`) for the KeyGloo/ADB microcontroller, toggling register 3 bit 13 (`ADB_SR_ENABLE`) on the addressed device. Fixes StewBC's Defender IIgs port, which performs ADB keyboard takeover and otherwise exits immediately to the GS/OS desktop. (`65547629`)
 - **IIgs video (#225).** Midline mode changes emit the correct pixel count. Mixed Super Hi-Res and legacy lines account for the 16 MHz and 14 MHz dot clocks without spilling into the next line. Blanking clears stray border pixels. (`c8da7b9`, `2578abb`, `a3b8911`, `0d1015f`)
 - **IIgs timing.** Corrected RAM refresh near the end of a scanline and scanner counter reads at `$C02E/$C02F` when a slow cycle is pending. The CPU now tracks the interrupt line directly. (`a3d2e93`, `0dbd8fa`)
 - **Videx.** Changing the monitor color repaints the entire screen immediately. (`f2f3023`)

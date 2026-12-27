@@ -6,6 +6,8 @@ GSSquared is a complete emulator for the Apple II series of computers.
 
 GSSquared has three primary design goals: support both 8- and 16-bit Apple IIs; be cross-platform; have a simple, intuitive user interface and be packaged 100% ready to go.
 
+For Apple IIgs titles that perform ADB keyboard takeover, the KeyGloo/ADB controller implements **ENABLE SRQ ON DEVICE** and **DISABLE SRQ ON DEVICE** (`$50`–`$5F` / `$70`–`$7F`), including register 3 bit 13 (`ADB_SR_ENABLE`). This is required, for example, by StewBC's Defender IIgs port.
+
 To my knowledge, it is the only emulator besides MAME that models (most of) the 8-bit Apple II as well as the 16-bit Apple IIgs:
 
 * Apple ][

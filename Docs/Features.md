@@ -527,6 +527,7 @@ Main versus auxiliary mapping for the IIe family lives on `MMU_IIe2`. It is not 
 | `id` | feature | status | hosts | preconditions | verify | automation | notes |
 |------|---------|--------|-------|---------------|--------|------------|-------|
 | `device.adb.keyboard-mouse` | ADB keyboard + mouse | Complete | all | IIgs | GS/OS input | manual | |
+| `device.adb.srq-commands` | ADB ENABLE/DISABLE SRQ ON DEVICE | Complete | all | IIgs | Defender IIgs title screen (keyboard takeover) | manual | `$50–$5F` / `$70–$7F`; register 3 bit 13 |
 
 ### Motherboard: Ensoniq (`ensoniq`)
 

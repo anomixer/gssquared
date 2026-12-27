@@ -8,6 +8,10 @@ Never edit vendored SDL libraries (or other vendored third-party code under `ven
 - If a platform limitation in SDL blocks a feature (for example save-dialog default filenames on macOS), work around it in GSSquared application code, or document the limitation — do not patch vendored sources.
 - Upstream fixes belong in the upstream project, not as local edits to vendored trees.
 
+## ADB controller behavior
+
+The IIgs KeyGloo/ADB implementation supports the ADB microcontroller commands **ENABLE SRQ ON DEVICE** (`$50`–`$5F`) and **DISABLE SRQ ON DEVICE** (`$70`–`$7F`). `ADB_Device::set_srq()`, `ADB_Host::set_srq(addr, enabled)`, and `ADB_Keyboard::set_srq()` toggle register 3 bit 13 (`ADB_SR_ENABLE`) for the addressed device, dispatched by `ADB_Micro::execute_command()`. StewBC's Defender IIgs port relies on these commands during keyboard takeover; without them its `keyboardInit` fails and the game exits to the GS/OS desktop. Preserve this behavior when changing ADB/KeyGloo code.
+
 ## Build Instructions
 
 ### MacOS
