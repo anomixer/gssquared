@@ -35,6 +35,7 @@ public:
     virtual void listen(uint8_t command, uint8_t reg, ADB_Register &msg) = 0;
     virtual ADB_Register talk(uint8_t command, uint8_t reg) = 0;
     virtual bool process_event(SDL_Event &event) = 0;
+    virtual void set_srq(bool enabled) { (void)enabled; }
 
 
     virtual void debug_display(DebugFormatter *df) {

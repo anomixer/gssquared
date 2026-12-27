@@ -589,11 +589,11 @@ class KeyGloo
 
                         //adb_host->listen( addr,  cmd,  reg);                       
                     } else if ((value & 0b1111'0000) == 0b0101'0000) { // ENABLE SRQ ON DEVICE
-                        printf("ENABLE SRQ ON DEVICE - unimplemented\n");
+                        adb_host->set_srq(value & 0x0F, true);
                     } else if ((value & 0b1111'0000) == 0b0110'0000) { // FLUSH BUFFER ON DEVICE
                         printf("FLUSH BUFFER ON DEVICE - unimplemented\n");
                     } else if ((value & 0b1111'0000) == 0b0111'0000) { // DISABLE SRQ ON DEVICE
-                        printf("DISABLE SRQ ON DEVICE - unimplemented\n");
+                        adb_host->set_srq(value & 0x0F, false);
                     }
                     break;
                 case 0b10'000000: {

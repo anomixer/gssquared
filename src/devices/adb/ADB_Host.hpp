@@ -52,6 +52,18 @@ class ADB_Host
         return false;
     }
 
+    // ENABLE SRQ ON DEVICE / DISABLE SRQ ON DEVICE ("$5a" / "$7a") change
+    // bit 13 of the addressed device's register 3.
+    bool set_srq(uint8_t addr, bool enabled) {
+        for (auto &device : devices) {
+            if (device->get_id() == addr) {
+                device->set_srq(enabled);
+                return true;
+            }
+        }
+        return false;
+    }
+
     bool send_command(uint8_t command, ADB_Register &msg) {
         uint8_t addr = (command & 0xF0) >> 4;
         uint8_t cmd = (command & 0b1100) >> 2;

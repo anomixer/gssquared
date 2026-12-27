@@ -335,6 +335,13 @@ class ADB_Keyboard : public ADB_Device
         }
     }
 
+    void set_srq(bool enabled) override {
+        if (enabled)
+            registers[3].data[1] |= ADB_SR_ENABLE;
+        else
+            registers[3].data[1] &= ~ADB_SR_ENABLE;
+    }
+
     ADB_Register talk(uint8_t command, uint8_t reg) override {
         if (reg != 0) return registers[reg];
         ADB_Register result{};
