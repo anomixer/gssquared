@@ -297,10 +297,12 @@ video_system_t::video_system_t(computer_t *computer) {
     event_queue = computer->event_queue;
 
 #ifdef __EMSCRIPTEN__
-    // On WASM, pass 0x0 so SDL queries the canvas size from HTML/CSS, and keep
-    // the logical design aspect fixed rather than deriving it from the canvas.
-    const int nom_w = 0;
-    const int nom_h = 0;
+    // On WASM, avoid passing 0x0: SDL clamps it to 1x1, and when external_size
+    // is false with devicePixelRatio != 1.0, SDL's Emscripten_HandleResize writes
+    // inline "width: 1px; height: 1px;" back onto the canvas on every resize.
+    // SDL still overrides these with CSS size whenever external_size is true.
+    const int nom_w = 1288;
+    const int nom_h = 928;
     const float nom_aspect = 1288.0f / 928.0f;
 #else
     const int nom_w = (BASE_WIDTH + border_width*2) * SCALE_X;
