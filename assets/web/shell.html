@@ -858,18 +858,22 @@
         clearTimeout(autoStartTimer);
         autoStartTimer = null;
       }
+      if (window.gssquaredResizeSsCanvas) window.gssquaredResizeSsCanvas();
       overlayElement.style.display = 'none';
 
       // NOW trigger multiple resizes after overlay is gone
       // This ensures SDL and canvas are synchronized when the select screen becomes visible
       window.dispatchEvent(new Event('resize'));
       setTimeout(function() {
+        if (window.gssquaredResizeSsCanvas) window.gssquaredResizeSsCanvas();
         window.dispatchEvent(new Event('resize'));
       }, 16);  // Next frame
       setTimeout(function() {
+        if (window.gssquaredResizeSsCanvas) window.gssquaredResizeSsCanvas();
         window.dispatchEvent(new Event('resize'));
       }, 100);
       setTimeout(function() {
+        if (window.gssquaredResizeSsCanvas) window.gssquaredResizeSsCanvas();
         window.dispatchEvent(new Event('resize'));
       }, 200);
 
@@ -930,31 +934,50 @@
       document.getElementById('pack-close-detail').textContent = detail;
     };
 
-    // Auto-notify SDL3 whenever #viewport container dimensions change
+    // Keep #canvas at an explicit CSS size derived from #viewport before and
+    // after SDL_CreateWindow runs. SDL 3.4 probes CSS by temporarily setting
+    // canvas width/height to 1x1; if a browser/flex timing quirk lets that
+    // probe stick, SDL writes inline "width: 1px; height: 1px;" and locks the
+    // canvas to a 1px dot.
     window.gssquaredSsTextMode = false;
     window.gssquaredResizeSsCanvas = function () {
-      if (!window.gssquaredSsTextMode) return;
       var canvas = document.getElementById('canvas');
       var viewport = document.getElementById('viewport');
       if (!canvas || !viewport) return;
 
-      // Keep the CSS layout at the same 1288x928 logical surface as the
-      // native emulator. SDL/Emscripten handles the high-DPI backing store;
-      // do not divide these layout dimensions by devicePixelRatio.
+      var vw = viewport.clientWidth;
+      var vh = viewport.clientHeight;
+      if (!(vw > 0 && vh > 0)) return;
+
       var maxCssWidth = 1288;
       var maxCssHeight = 928;
-      var scale = Math.min(1,
-                           viewport.clientWidth / maxCssWidth,
-                           viewport.clientHeight / maxCssHeight);
-      if (!(scale > 0)) return;
-      var cssWidth = maxCssWidth * scale;
-      var cssHeight = maxCssHeight * scale;
+      var cssWidth, cssHeight;
+      if (window.gssquaredSsTextMode) {
+        // Keep the CSS layout at the same 1288x928 logical surface as the
+        // native emulator. SDL/Emscripten handles the high-DPI backing store;
+        // do not divide these layout dimensions by devicePixelRatio.
+        var scale = Math.min(1, vw / maxCssWidth, vh / maxCssHeight);
+        if (!(scale > 0)) return;
+        cssWidth = maxCssWidth * scale;
+        cssHeight = maxCssHeight * scale;
+      } else {
+        var aspect = maxCssWidth / maxCssHeight;
+        if (vw / vh > aspect) {
+          cssHeight = vh;
+          cssWidth = vh * aspect;
+        } else {
+          cssWidth = vw;
+          cssHeight = vw / aspect;
+        }
+      }
       canvas.style.aspectRatio = '1288 / 928';
-      canvas.style.width = cssWidth + 'px';
-      canvas.style.height = cssHeight + 'px';
+      canvas.style.width = Math.round(cssWidth) + 'px';
+      canvas.style.height = Math.round(cssHeight) + 'px';
       canvas.style.maxWidth = 'none';
       canvas.style.maxHeight = 'none';
     };
+
+    window.gssquaredResizeSsCanvas();
 
     if (typeof ResizeObserver !== 'undefined') {
       var ro = new ResizeObserver(function() {
