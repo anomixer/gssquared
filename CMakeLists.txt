@@ -145,6 +145,7 @@ file(GLOB_RECURSE GS2_ASSET_FILES CONFIGURE_DEPENDS
     "${CMAKE_SOURCE_DIR}/assets/floppyimages/*"
 )
 list(APPEND GS2_ASSET_FILES
+    "${CMAKE_SOURCE_DIR}/LICENSE"
     "${CMAKE_SOURCE_DIR}/assets/img/atlas.png"
     "${CMAKE_SOURCE_DIR}/assets/img/gs2.icns"
     "${CMAKE_SOURCE_DIR}/assets/img/gs2-config.icns"
@@ -200,6 +201,9 @@ add_custom_command(
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/assets/vdisk ${CMAKE_BINARY_DIR}/resources/vdisk
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/assets/floppyimages ${CMAKE_BINARY_DIR}/resources/floppyimages
 
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        ${CMAKE_SOURCE_DIR}/LICENSE
+        ${CMAKE_BINARY_DIR}/resources
     COMMAND ${CMAKE_COMMAND} -E touch ${GS2_RESOURCES_STAMPS}
     DEPENDS ${GS2_ASSET_FILES}
     COMMENT "Assembling resources into build/resources/"
@@ -393,6 +397,25 @@ if(DEFINED GS2_FETCH_CACHE_MODE)
     target_compile_definitions(gs2_headers INTERFACE GS2_FETCH_CACHE_MODE=${GS2_FETCH_CACHE_MODE})
 endif()
 
+add_library(gs2_isa
+    src/cpus/m740/InstructionSet.cpp
+    src/cpus/m740/M740Disassembler.cpp
+    src/cpus/mos65xx/InstructionSet.cpp
+    src/cpus/mos65xx/Disassembler.cpp
+    src/cpus/mos65xx/Speculation.cpp
+)
+target_link_libraries(gs2_isa PUBLIC gs2_headers)
+
+add_library(gs2_trace src/debugger/trace.cpp src/debugger/TraceFormatter.cpp)
+target_link_libraries(gs2_trace PUBLIC gs2_isa)
+
+# Keep the standalone disassembly tools independent of SDL.
+if(NOT EMSCRIPTEN)
+    add_subdirectory(apps/gstrace)
+    add_executable(adb-disasm utils/adb-disasm.cpp)
+    target_link_libraries(adb-disasm PRIVATE gs2_isa)
+endif()
+
 # all following targets will link to SDL3
 link_libraries(gs2_headers ${GS2_SDL3} ${GS2_SDL3_NET})
 
@@ -430,19 +453,12 @@ add_library(gs2_devices_videx     src/devices/videx/videx.cpp src/devices/videx/
 
 add_library(gs2_devices_mockingboard
     src/devices/mockingboard/mb2.cpp
-    src/devices/mockingboard/ssi263/ssi263.c
-    src/devices/mockingboard/ssi263/ssi263dsp.c
-)
-set_source_files_properties(
-    src/devices/mockingboard/ssi263/ssi263.c
-    src/devices/mockingboard/ssi263/ssi263dsp.c
-    PROPERTIES LANGUAGE C
+    src/devices/mockingboard/phasor.cpp
+    src/devices/mockingboard/SSI263.cpp
 )
 target_include_directories(gs2_devices_mockingboard PRIVATE
     ${CMAKE_SOURCE_DIR}/src/devices/mockingboard
 )
-# Static link: don't dllexport/visibility-default the engine symbols.
-target_compile_definitions(gs2_devices_mockingboard PRIVATE SSI263_API=)
 
 # Apple Mouse III (PIA+6805 / Apple ROM). Former BazMouse sources remain under
 # src/devices/applemouseii/ but are not built.
@@ -477,6 +493,9 @@ add_library(gs2_devices_secondsight
 )
 target_link_libraries(gs2_devices_secondsight PRIVATE ${GS2_SDL3_IMAGE} gs2_displaypp gs2_paths)
 
+add_library(gs2_devices_softcard src/devices/softcard/softcard.cpp src/devices/softcard/softcard_z80.cpp)
+target_link_libraries(gs2_devices_softcard PUBLIC gs2_cpu_z180)
+
 add_library(gs2_devices_voc src/devices/voc/voc.cpp)
 target_link_libraries(gs2_devices_voc PRIVATE gs2_displaypp)
 
@@ -486,7 +505,7 @@ add_library(gs2_devices_cassette     src/devices/cassette/cassette.cpp )
 
 add_library(gs2_devices_vidhd     src/devices/vidhd/vidhd.cpp )
 
-add_library(gs2_devices_adb     src/devices/adb/keygloo.cpp )
+add_library(gs2_devices_adb     src/devices/adb/keygloo.cpp src/devices/adb/ADB_Bus.cpp src/cpus/m740/M5074x.cpp)
 
 # Host FST (GSPlus / Kelvin Sherlock) — Unix/macOS/Windows; stub on Emscripten
 set(GS2_HOSTFST_SOURCES
@@ -556,8 +575,6 @@ else()
     target_link_libraries(gs2_devices_uthernet2 PUBLIC gs2_mmu gs2_cpu)
 endif()
 
-add_library(gs2_trace src/debugger/trace.cpp src/debugger/trace_opcodes.cpp)
-
 add_library(gs2_debugger  src/debugger/debugwindow.cpp src/debugger/Monitor.cpp
     src/debugger/MemoryWatch.cpp src/debugger/disasm.cpp
     src/debugger/DebugProtocolServer.cpp src/debugger/BreakpointTable.cpp
@@ -570,6 +587,10 @@ add_library(gs2_mmu src/mmus/mmu.cpp src/mmus/mmu_ii.cpp src/mmus/mmu_iie.cpp sr
 add_library(gs2_cpu src/cpu.cpp )
 
 add_library(gs2_cpu_new src/cpus/cpu_implementations.cpp src/cpus/cpu_6502.cpp src/cpus/cpu_65c02.cpp src/cpus/cpu_65816.cpp)
+
+# Z80 and Z180 processors for slot cards.
+add_library(gs2_cpu_z180 src/cpus/z180/Z180.cpp src/cpus/z180/Z180ASCI.cpp src/cpus/z180/Z180CSIO.cpp
+    src/cpus/z180/Z180Disassembler.cpp)
 
 add_library(gs2_computer src/computer.cpp )
 
@@ -683,6 +704,7 @@ set(GS2_DEVICE_REGISTRY_LIBS
     gs2_devices_scc8530
     gs2_devices_ssc
     gs2_devices_secondsight
+    gs2_devices_softcard
     gs2_devices_voc
     gs2_devices_iwm
     gs2_devices_mouse
@@ -747,7 +769,7 @@ endif()
 target_link_libraries(gs2_util PUBLIC gs2_paths gs2_serial_devices ${GS2_SDL3} ${GS2_SDL3_TTF} gs2_toml)
 target_link_libraries(gs2_computer ${GS2_SDL3_TTF})
 target_link_libraries(gs2_cpu gs2_trace)
-target_link_libraries(gs2_mmu gs2_trace gs2_cpu)
+target_link_libraries(gs2_mmu gs2_trace gs2_cpu gs2_util)
 target_link_libraries(gs2_devices_adb gs2_util)
 target_link_libraries(gs2_devices_iwm gs2_devices_floppy_woz)
 target_link_libraries(gs2_devices_diskii_woz gs2_devices_floppy_woz gs2_util)
@@ -772,7 +794,7 @@ if(WIN32)
     list(APPEND GS2_PLATFORM_SOURCES
         ${PROJECT_BINARY_DIR}/generated/gssquared.rc)
 endif()
-add_executable(GSSquared src/gs2.cpp src/debug.cpp  src/opcodes.cpp 
+add_executable(GSSquared src/gs2.cpp src/debug.cpp
     src/platforms.cpp
     src/ui/osk/OnScreenKeyboardController.cpp
     src/slots.cpp src/systemconfig.cpp
@@ -821,6 +843,7 @@ target_link_libraries(GSSquared
     gs2_devices_scc8530
     gs2_devices_ssc
     gs2_devices_secondsight
+    gs2_devices_softcard
     gs2_devices_voc
     gs2_devices_iwm
     gs2_serial_devices
@@ -852,7 +875,6 @@ if(NOT EMSCRIPTEN)
 
     add_subdirectory(apps/binprint)
     add_subdirectory(apps/diskid)
-    add_subdirectory(apps/gstrace)
     add_subdirectory(apps/iieromcsum)
     add_subdirectory(apps/ntsc1120)
     add_subdirectory(apps/ui)
@@ -1312,6 +1334,10 @@ if((UNIX) AND NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND NOT EMSCRIPTEN)
                 INSTALL_RPATH "${CMAKE_INSTALL_LIBDIR}"
             )
         endif()
+        install(FILES "${CMAKE_BINARY_DIR}/resources/LICENSE"
+            DESTINATION "${GS2_INSTALL_DATADIR}"
+            COMPONENT Runtime
+        )
         install(DIRECTORY "${CMAKE_BINARY_DIR}/resources/roms"
             DESTINATION "${GS2_INSTALL_DATADIR}"
             COMPONENT Runtime
